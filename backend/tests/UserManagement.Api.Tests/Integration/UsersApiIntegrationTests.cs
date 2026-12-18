@@ -238,7 +238,10 @@ public sealed class UsersApiIntegrationTests
         Assert.True(root.TryGetProperty("paths", out var paths));
         Assert.True(paths.TryGetProperty("/api/auth/login", out _));
         Assert.True(paths.TryGetProperty("/api/users", out _));
-        Assert.True(paths.TryGetProperty("/api/users/{id}", out _));
+        Assert.True(paths.TryGetProperty("/api/users/{id}", out var userByIdPath));
+        Assert.True(userByIdPath.TryGetProperty("put", out _));
+        Assert.True(paths.TryGetProperty("/api/users/{id}/password", out var passwordPath));
+        Assert.True(passwordPath.TryGetProperty("put", out _));
 
         Assert.True(root.TryGetProperty("components", out var components));
         Assert.True(components.TryGetProperty("securitySchemes", out var schemes));
@@ -248,6 +251,85 @@ public sealed class UsersApiIntegrationTests
         var enumValues = userRoleSchema.GetProperty("enum").EnumerateArray().Select(e => e.GetString()).ToArray();
         Assert.Contains("User", enumValues);
         Assert.Contains("Admin", enumValues);
+    }
+
+    [Fact]
+    public async Task RegularUser_CanUpdateOwnNameAndPassword_CannotUpdateOthers_AndLogsInWithNewPassword()
+    {
+        await using var factory = new ApiWebApplicationFactory();
+        using var client = factory.CreateClient();
+
+        var adminAuth = await LoginAsync(client, DbInitializer.DemoAdminEmail, DbInitializer.DemoAdminPassword);
+        var userAuth = await LoginAsync(client, DbInitializer.DemoUserEmail, DbInitializer.DemoUserPassword);
+        SetBearer(client, userAuth.AccessToken);
+
+        var forbiddenUpdate = await client.PutAsJsonAsync(
+            $"/api/users/{adminAuth.User.Id}",
+            new UpdateUserRequest("Hacked", "Admin"));
+        var forbiddenPassword = await client.PutAsJsonAsync(
+            $"/api/users/{adminAuth.User.Id}/password",
+            new ChangePasswordRequest(DbInitializer.DemoUserPassword, "Hacked!Password2026#"));
+
+        Assert.Equal(HttpStatusCode.Forbidden, forbiddenUpdate.StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, forbiddenPassword.StatusCode);
+
+        var updatedNameRes = await client.PutAsJsonAsync(
+            $"/api/users/{userAuth.User.Id}",
+            new UpdateUserRequest("Updated", "Person"));
+        Assert.Equal(HttpStatusCode.OK, updatedNameRes.StatusCode);
+        var updatedUser = await updatedNameRes.Content.ReadFromJsonAsync<UserResponse>(JsonOptions);
+        Assert.Equal("Updated", updatedUser!.FirstName);
+        Assert.Equal("Person", updatedUser.LastName);
+        Assert.Equal(UserRole.User, updatedUser.Role);
+
+        var weakPasswordRes = await client.PutAsJsonAsync(
+            $"/api/users/{userAuth.User.Id}/password",
+            new ChangePasswordRequest(DbInitializer.DemoUserPassword, "TooShort1!"));
+        var wrongCurrentRes = await client.PutAsJsonAsync(
+            $"/api/users/{userAuth.User.Id}/password",
+            new ChangePasswordRequest("Wrong!Current2026#", "NewValid!Password2026#"));
+
+        Assert.Equal(HttpStatusCode.BadRequest, weakPasswordRes.StatusCode);
+        Assert.Equal("application/problem+json", weakPasswordRes.Content.Headers.ContentType?.MediaType);
+        Assert.Equal(HttpStatusCode.BadRequest, wrongCurrentRes.StatusCode);
+        Assert.Equal("application/problem+json", wrongCurrentRes.Content.Headers.ContentType?.MediaType);
+
+        const string newPassword = "New!UserPass2026';--";
+        var changePasswordRes = await client.PutAsJsonAsync(
+            $"/api/users/{userAuth.User.Id}/password",
+            new ChangePasswordRequest(DbInitializer.DemoUserPassword, newPassword));
+        Assert.Equal(HttpStatusCode.NoContent, changePasswordRes.StatusCode);
+
+        client.DefaultRequestHeaders.Authorization = null;
+        var oldLoginRes = await client.PostAsJsonAsync(
+            "/api/auth/login",
+            new LoginRequest(DbInitializer.DemoUserEmail, DbInitializer.DemoUserPassword));
+        Assert.Equal(HttpStatusCode.Unauthorized, oldLoginRes.StatusCode);
+
+        var newLoginAuth = await LoginAsync(client, DbInitializer.DemoUserEmail, newPassword);
+        Assert.Equal("Updated", newLoginAuth.User.FirstName);
+        Assert.Equal("Person", newLoginAuth.User.LastName);
+    }
+
+    [Fact]
+    public async Task Admin_CanResetAnotherUsersPasswordWithoutCurrentPassword()
+    {
+        await using var factory = new ApiWebApplicationFactory();
+        using var client = factory.CreateClient();
+
+        var adminAuth = await LoginAsync(client, DbInitializer.DemoAdminEmail, DbInitializer.DemoAdminPassword);
+        var userAuth = await LoginAsync(client, DbInitializer.DemoUserEmail, DbInitializer.DemoUserPassword);
+
+        SetBearer(client, adminAuth.AccessToken);
+        const string resetPassword = "AdminReset!Pass2026#";
+        var resetRes = await client.PutAsJsonAsync(
+            $"/api/users/{userAuth.User.Id}/password",
+            new ChangePasswordRequest(null, resetPassword));
+        Assert.Equal(HttpStatusCode.NoContent, resetRes.StatusCode);
+
+        client.DefaultRequestHeaders.Authorization = null;
+        var relogin = await LoginAsync(client, DbInitializer.DemoUserEmail, resetPassword);
+        Assert.Equal(userAuth.User.Id, relogin.User.Id);
     }
 
     private static async Task<AuthResponse> LoginAsync(HttpClient client, string email, string password)

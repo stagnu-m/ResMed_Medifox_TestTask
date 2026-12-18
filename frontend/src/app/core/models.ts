@@ -34,6 +34,16 @@ export interface CreateUserAcceptedResponse {
   message: string;
 }
 
+export interface UpdateUserRequest {
+  firstName: string;
+  lastName: string;
+}
+
+export interface ChangePasswordRequest {
+  currentPassword?: string;
+  newPassword: string;
+}
+
 export interface PagedResponse<T> {
   items: T[];
   page: number;

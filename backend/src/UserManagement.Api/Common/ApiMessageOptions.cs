@@ -20,6 +20,12 @@ public sealed class ApiMessageOptions
         "Administrator privileges are required to list users.";
     public string ForbiddenDeactivateUser { get; init; } =
         "You are not authorized to deactivate this user.";
+    public string ForbiddenUpdateUser { get; init; } =
+        "You are not authorized to update this user.";
+    public string CurrentPasswordRequired { get; init; } =
+        "Current password is required to change your own password.";
+    public string InvalidCurrentPassword { get; init; } =
+        "Current password is incorrect.";
     public string AdminCannotDeactivateSelf { get; init; } =
         "Administrators cannot deactivate their own account.";
     public string UserNotFound { get; init; } = "User not found.";

@@ -192,6 +192,80 @@ public sealed class UserService(
             new PagedResponse<UserResponse>(items, query.Page, query.PageSize, totalCount, totalPages));
     }
 
+    public async Task<ServiceResult<UserResponse>> UpdateAsync(
+        Guid id,
+        UpdateUserRequest request,
+        CallerContext caller,
+        CancellationToken ct = default)
+    {
+        if (!caller.IsAuthenticated)
+        {
+            return ServiceResult<UserResponse>.Fail(ServiceErrorKind.Unauthorized, _messages.AuthenticationRequired);
+        }
+
+        // Enforce self-or-Admin RBAC before touching the database to prevent GUID enumeration.
+        if (!caller.IsAdmin && caller.UserId != id)
+        {
+            return ServiceResult<UserResponse>.Fail(ServiceErrorKind.Forbidden, _messages.ForbiddenUpdateUser);
+        }
+
+        var user = await db.Users.SingleOrDefaultAsync(u => u.Id == id, ct);
+        if (user is null)
+        {
+            return ServiceResult<UserResponse>.Fail(ServiceErrorKind.NotFound, _messages.UserNotFound);
+        }
+
+        user.FirstName = request.FirstName.Trim();
+        user.LastName = request.LastName.Trim();
+        await db.SaveChangesAsync(ct);
+
+        return ServiceResult<UserResponse>.Success(UserResponse.FromEntity(user));
+    }
+
+    public async Task<ServiceResult<bool>> ChangePasswordAsync(
+        Guid id,
+        ChangePasswordRequest request,
+        CallerContext caller,
+        CancellationToken ct = default)
+    {
+        if (!caller.IsAuthenticated)
+        {
+            return ServiceResult<bool>.Fail(ServiceErrorKind.Unauthorized, _messages.AuthenticationRequired);
+        }
+
+        // Enforce self-or-Admin RBAC before touching the database to prevent GUID enumeration.
+        if (!caller.IsAdmin && caller.UserId != id)
+        {
+            return ServiceResult<bool>.Fail(ServiceErrorKind.Forbidden, _messages.ForbiddenUpdateUser);
+        }
+
+        var isSelf = caller.UserId == id;
+        if (isSelf && string.IsNullOrEmpty(request.CurrentPassword))
+        {
+            return ServiceResult<bool>.Fail(ServiceErrorKind.Validation, _messages.CurrentPasswordRequired);
+        }
+
+        var user = await db.Users.SingleOrDefaultAsync(u => u.Id == id, ct);
+        if (user is null)
+        {
+            return ServiceResult<bool>.Fail(ServiceErrorKind.NotFound, _messages.UserNotFound);
+        }
+
+        if (isSelf)
+        {
+            var verification = passwordHasher.VerifyHashedPassword(user, user.PasswordHash, request.CurrentPassword!);
+            if (verification == PasswordVerificationResult.Failed)
+            {
+                return ServiceResult<bool>.Fail(ServiceErrorKind.Validation, _messages.InvalidCurrentPassword);
+            }
+        }
+
+        user.PasswordHash = passwordHasher.HashPassword(user, request.NewPassword);
+        await db.SaveChangesAsync(ct);
+
+        return ServiceResult<bool>.Success(true);
+    }
+
     public async Task<ServiceResult<bool>> DeactivateAsync(
         Guid id,
         CallerContext caller,

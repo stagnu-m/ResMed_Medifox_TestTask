@@ -26,21 +26,58 @@ public sealed record CreateUserRequest(
             yield return new ValidationResult("Last name is required.", [nameof(LastName)]);
         }
 
-        if (!string.IsNullOrEmpty(Password))
+        if (!string.IsNullOrEmpty(Password) && !PasswordPolicy.MeetsComplexity(Password))
         {
-            var hasUpper = Password.Any(char.IsUpper);
-            var hasLower = Password.Any(char.IsLower);
-            var hasDigit = Password.Any(char.IsDigit);
-            var hasSpecial = Password.Any(c => !char.IsLetterOrDigit(c));
-
-            if (!hasUpper || !hasLower || !hasDigit || !hasSpecial)
-            {
-                yield return new ValidationResult(
-                    "Password must be 16-128 characters and include uppercase, lowercase, digit, and special characters.",
-                    [nameof(Password)]);
-            }
+            yield return new ValidationResult(PasswordPolicy.ComplexityErrorMessage, [nameof(Password)]);
         }
     }
+}
+
+public sealed record UpdateUserRequest(
+    [Required, StringLength(100, MinimumLength = 1)]
+    string FirstName,
+    [Required, StringLength(100, MinimumLength = 1)]
+    string LastName) : IValidatableObject
+{
+    public IEnumerable<ValidationResult> Validate(ValidationContext validationContext)
+    {
+        if (string.IsNullOrWhiteSpace(FirstName))
+        {
+            yield return new ValidationResult("First name is required.", [nameof(FirstName)]);
+        }
+
+        if (string.IsNullOrWhiteSpace(LastName))
+        {
+            yield return new ValidationResult("Last name is required.", [nameof(LastName)]);
+        }
+    }
+}
+
+public sealed record ChangePasswordRequest(
+    [StringLength(128)]
+    string? CurrentPassword,
+    [Required, StringLength(128, MinimumLength = 16)]
+    string NewPassword) : IValidatableObject
+{
+    public IEnumerable<ValidationResult> Validate(ValidationContext validationContext)
+    {
+        if (!string.IsNullOrEmpty(NewPassword) && !PasswordPolicy.MeetsComplexity(NewPassword))
+        {
+            yield return new ValidationResult(PasswordPolicy.ComplexityErrorMessage, [nameof(NewPassword)]);
+        }
+    }
+}
+
+internal static class PasswordPolicy
+{
+    public const string ComplexityErrorMessage =
+        "Password must be 16-128 characters and include uppercase, lowercase, digit, and special characters.";
+
+    public static bool MeetsComplexity(string password) =>
+        password.Any(char.IsUpper) &&
+        password.Any(char.IsLower) &&
+        password.Any(char.IsDigit) &&
+        password.Any(c => !char.IsLetterOrDigit(c));
 }
 
 public sealed record CreateUserAcceptedResponse(string Message);

@@ -20,6 +20,18 @@ public interface IUserService
         CallerContext caller,
         CancellationToken ct = default);
 
+    Task<ServiceResult<UserResponse>> UpdateAsync(
+        Guid id,
+        UpdateUserRequest request,
+        CallerContext caller,
+        CancellationToken ct = default);
+
+    Task<ServiceResult<bool>> ChangePasswordAsync(
+        Guid id,
+        ChangePasswordRequest request,
+        CallerContext caller,
+        CancellationToken ct = default);
+
     Task<ServiceResult<bool>> DeactivateAsync(
         Guid id,
         CallerContext caller,

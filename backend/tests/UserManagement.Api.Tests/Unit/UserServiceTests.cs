@@ -251,6 +251,101 @@ public sealed class UserServiceTests : IAsyncLifetime
         Assert.Equal("Custom duplicate conflict.", adminDup.ErrorMessage);
     }
 
+    [Fact]
+    public async Task UpdateAsync_AllowsSelfAndAdmin_EnforcesPreLookupForbidden_AndTrimsNames()
+    {
+        var regular = SeedUser("regular@example.com", UserRole.User, DateTimeOffset.UtcNow, "OldFirst", "OldLast");
+        var other = SeedUser("other@example.com", UserRole.User, DateTimeOffset.UtcNow);
+        var admin = SeedUser("admin@example.com", UserRole.Admin, DateTimeOffset.UtcNow);
+        _db.Users.AddRange(regular, other, admin);
+        await _db.SaveChangesAsync();
+
+        var regularCaller = new CallerContext(regular.Id, UserRole.User);
+        var adminCaller = new CallerContext(admin.Id, UserRole.Admin);
+
+        var forbiddenOther = await _userService.UpdateAsync(other.Id, new UpdateUserRequest("Hack", "Name"), regularCaller);
+        var forbiddenMissing = await _userService.UpdateAsync(Guid.NewGuid(), new UpdateUserRequest("Hack", "Name"), regularCaller);
+        var selfUpdated = await _userService.UpdateAsync(regular.Id, new UpdateUserRequest("  NewFirst ", " NewLast  "), regularCaller);
+        var adminUpdatedOther = await _userService.UpdateAsync(other.Id, new UpdateUserRequest("AdminSet", "Name"), adminCaller);
+        var adminMissing = await _userService.UpdateAsync(Guid.NewGuid(), new UpdateUserRequest("No", "Body"), adminCaller);
+
+        Assert.Equal(ServiceErrorKind.Forbidden, forbiddenOther.ErrorKind);
+        Assert.Equal(ServiceErrorKind.Forbidden, forbiddenMissing.ErrorKind);
+        Assert.True(selfUpdated.IsSuccess);
+        Assert.Equal("NewFirst", selfUpdated.Value!.FirstName);
+        Assert.Equal("NewLast", selfUpdated.Value.LastName);
+        Assert.True(adminUpdatedOther.IsSuccess);
+        Assert.Equal("AdminSet", adminUpdatedOther.Value!.FirstName);
+        Assert.Equal(ServiceErrorKind.NotFound, adminMissing.ErrorKind);
+    }
+
+    [Fact]
+    public async Task ChangePasswordAsync_RequiresCurrentPasswordForSelf_AllowsAdminResetForOthers_AndEnforcesRbac()
+    {
+        var regular = SeedUser("regular@example.com", UserRole.User, DateTimeOffset.UtcNow);
+        var other = SeedUser("other@example.com", UserRole.User, DateTimeOffset.UtcNow);
+        var admin = SeedUser("admin@example.com", UserRole.Admin, DateTimeOffset.UtcNow);
+        _db.Users.AddRange(regular, other, admin);
+        await _db.SaveChangesAsync();
+
+        var regularCaller = new CallerContext(regular.Id, UserRole.User);
+        var adminCaller = new CallerContext(admin.Id, UserRole.Admin);
+
+        var forbiddenOther = await _userService.ChangePasswordAsync(
+            other.Id,
+            new ChangePasswordRequest("Seeded!Password2026#", "NewStrong!Pass2026#"),
+            regularCaller);
+        var forbiddenMissing = await _userService.ChangePasswordAsync(
+            Guid.NewGuid(),
+            new ChangePasswordRequest("Seeded!Password2026#", "NewStrong!Pass2026#"),
+            regularCaller);
+        var missingCurrent = await _userService.ChangePasswordAsync(
+            regular.Id,
+            new ChangePasswordRequest(null, "NewStrong!Pass2026#"),
+            regularCaller);
+        var wrongCurrent = await _userService.ChangePasswordAsync(
+            regular.Id,
+            new ChangePasswordRequest("Wrong!Password2026#", "NewStrong!Pass2026#"),
+            regularCaller);
+        var adminSelfMissingCurrent = await _userService.ChangePasswordAsync(
+            admin.Id,
+            new ChangePasswordRequest(null, "AdminNew!Pass2026#"),
+            adminCaller);
+        var selfSuccess = await _userService.ChangePasswordAsync(
+            regular.Id,
+            new ChangePasswordRequest("Seeded!Password2026#", "UserNew!Password2026#"),
+            regularCaller);
+        var adminResetOther = await _userService.ChangePasswordAsync(
+            other.Id,
+            new ChangePasswordRequest(null, "ResetBy!Admin2026#"),
+            adminCaller);
+        var adminResetMissing = await _userService.ChangePasswordAsync(
+            Guid.NewGuid(),
+            new ChangePasswordRequest(null, "ResetBy!Admin2026#"),
+            adminCaller);
+
+        Assert.Equal(ServiceErrorKind.Forbidden, forbiddenOther.ErrorKind);
+        Assert.Equal(ServiceErrorKind.Forbidden, forbiddenMissing.ErrorKind);
+        Assert.Equal(ServiceErrorKind.Validation, missingCurrent.ErrorKind);
+        Assert.Equal(ServiceErrorKind.Validation, wrongCurrent.ErrorKind);
+        Assert.Equal(ServiceErrorKind.Validation, adminSelfMissingCurrent.ErrorKind);
+        Assert.True(selfSuccess.IsSuccess);
+        Assert.True(adminResetOther.IsSuccess);
+        Assert.Equal(ServiceErrorKind.NotFound, adminResetMissing.ErrorKind);
+
+        var reloadedRegular = await _db.Users.AsNoTracking().SingleAsync(u => u.Id == regular.Id);
+        var reloadedOther = await _db.Users.AsNoTracking().SingleAsync(u => u.Id == other.Id);
+        Assert.Equal(
+            PasswordVerificationResult.Success,
+            _passwordHasher.VerifyHashedPassword(reloadedRegular, reloadedRegular.PasswordHash, "UserNew!Password2026#"));
+        Assert.Equal(
+            PasswordVerificationResult.Failed,
+            _passwordHasher.VerifyHashedPassword(reloadedRegular, reloadedRegular.PasswordHash, "Seeded!Password2026#"));
+        Assert.Equal(
+            PasswordVerificationResult.Success,
+            _passwordHasher.VerifyHashedPassword(reloadedOther, reloadedOther.PasswordHash, "ResetBy!Admin2026#"));
+    }
+
     private User SeedUser(
         string email,
         UserRole role,

@@ -1,7 +1,14 @@
 import { HttpClient, HttpParams } from '@angular/common/http';
 import { inject, Injectable } from '@angular/core';
 import { Observable } from 'rxjs';
-import { CreateUserRequest, PagedResponse, UserQueryParams, UserResponse } from './models';
+import {
+  ChangePasswordRequest,
+  CreateUserRequest,
+  PagedResponse,
+  UpdateUserRequest,
+  UserQueryParams,
+  UserResponse,
+} from './models';
 
 @Injectable({ providedIn: 'root' })
 export class UserApiService {
@@ -31,6 +38,14 @@ export class UserApiService {
 
   create(request: CreateUserRequest): Observable<UserResponse> {
     return this.http.post<UserResponse>('/api/users', request);
+  }
+
+  update(id: string, request: UpdateUserRequest): Observable<UserResponse> {
+    return this.http.put<UserResponse>(`/api/users/${encodeURIComponent(id)}`, request);
+  }
+
+  changePassword(id: string, request: ChangePasswordRequest): Observable<void> {
+    return this.http.put<void>(`/api/users/${encodeURIComponent(id)}/password`, request);
   }
 
   deactivate(id: string): Observable<void> {

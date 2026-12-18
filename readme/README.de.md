@@ -58,7 +58,7 @@ Beim Start im `Development`-Modus führt die API automatisch folgende Schritte a
 dotnet test backend/UserManagement.sln
 ```
 
-Führt 27 automatisierte Unit- und `WebApplicationFactory`-Integrationstests aus (Passwort-Hashing, JWT-Claim-Hygiene, RBAC `401`/`403`, Schutz gegen E-Mail-Enumeration `202`, SQL-Injection-Sicherheit bei Sonderzeichen im Passwort, Paginierung/Filterung, Soft Delete, Validierung mit RFC-9457-`ProblemDetails`, konfigurierbare API-Meldungen, Verifizierung des optionalen SQL-Seeds und OpenAPI-Generierung).
+Führt 31 automatisierte Unit- und `WebApplicationFactory`-Integrationstests aus (Passwort-Hashing, JWT-Claim-Hygiene, RBAC `401`/`403`, Schutz gegen E-Mail-Enumeration `202`, SQL-Injection-Sicherheit bei Sonderzeichen im Passwort, Profil-Updates & Passwortwechsel, Paginierung/Filterung, Soft Delete, Validierung mit RFC-9457-`ProblemDetails`, konfigurierbare API-Meldungen, Verifizierung des optionalen SQL-Seeds und OpenAPI-Generierung).
 
 ### 3. Minimales Angular-Frontend starten (optional)
 
@@ -126,6 +126,8 @@ Basis-URL: `http://localhost:5080` · Fehlerformat: RFC 9457 `application/proble
 | `POST /api/users` | Anonym (nur `User`) oder `Admin` (beliebige Rolle) | **Anonym:** Liefert stets `202 Accepted` mit generischer Meldung – sowohl bei neuer als auch bei bereits existierender E-Mail (verhindert E-Mail-Enumeration). Anforderung der Rolle `Admin` liefert `403 Forbidden`.<br>**Admin:** Liefert `201 Created` (inkl. `Location`-Header) bzw. `409 Conflict` bei doppelter E-Mail.<br>**Angemeldeter regulärer `User`:** `403 Forbidden`. |
 | `GET /api/users/{id}` | Authentifiziert (`Admin` oder `sub == id`) | Liefert `200 OK` (`UserResponse`). Reguläre Benutzer erhalten bei fremden IDs **und** bei nicht existierenden GUIDs bereits *vor* der Datenbankabfrage `403 Forbidden` (verhindert IDOR und GUID-Enumeration). Admins erhalten `404 Not Found` für unbekannte IDs. |
 | `GET /api/users` | Nur `Admin` | Paginierte Benutzerliste (`page >= 1`, `1 <= pageSize <= 100`) mit optionalen Filtern `search` (Vorname, Nachname, E-Mail), `role` und `isActive`. Deterministisch sortiert nach `CreatedAtUtc` absteigend. Liefert `401` (anonym), `403` (regulärer Benutzer) bzw. `400` bei ungültigen Paginierungsparametern. |
+| `PUT /api/users/{id}` | Authentifiziert (`Admin` oder `sub == id`) | Aktualisiert `firstName` und `lastName` (schmales DTO verhindert Over-Posting von `role`/`isActive`). Liefert `200 OK` (`UserResponse`), `400`, `401`, `403` (vor DB-Abfrage für Nicht-Admins) oder `404`. |
+| `PUT /api/users/{id}/password` | Authentifiziert (`Admin` oder `sub == id`) | Ändert bzw. setzt das Passwort neu (inkl. 16–128-Zeichen-Komplexitätsprüfung). Beim eigenen Passwortwechsel muss `currentPassword` verifiziert werden; Admins können das Passwort anderer Benutzer direkt neu setzen. Liefert `204 No Content`, `400`, `401`, `403` oder `404`. |
 | `DELETE /api/users/{id}` | Authentifiziert (`Admin` oder regulärer `User` für `sub == id`) | Soft Delete / Deaktivierung (`IsActive = false`, `DeactivatedAtUtc = UtcNow`, Antwort `204 No Content`). Deaktivierte Konten können sich nicht mehr anmelden. Reguläre Benutzer können sich selbst deaktivieren (`403` bei fremden IDs). Admins erhalten `409 Conflict` beim Versuch, sich selbst zu deaktivieren (Schutz vor Selbst-Aussperrung). |
 
 ### Passwortrichtlinie & Schutz vor SQL-Injection
@@ -169,7 +171,7 @@ Basis-URL: `http://localhost:5080` · Fehlerformat: RFC 9457 `application/proble
 |---|---|---|
 | **Suche & Filterung** (`search`, `role`, `isActive`) | **Umgesetzt** | Kompakt und parametrisiert über `IQueryable<User>` in `GET /api/users`. |
 | **Soft Delete / Konto deaktivieren** (`DELETE /api/users/{id}`) | **Umgesetzt** | Bewahrt Nachvollziehbarkeit (`IsActive`, `DeactivatedAtUtc`), sperrt deaktivierte Logins, erlaubt Selbst-Deaktivierung für reguläre Benutzer und verhindert Admin-Selbst-Aussperrung. |
-| **Benutzerdaten aktualisieren & Passwort-Reset** | **Bewusst ausgelassen (Zeitbudget)** | Siehe Abschnitt unten. |
+| **Benutzerdaten aktualisieren & Passwort neu setzen** (`PUT /api/users/{id}`, `PUT /api/users/{id}/password`) | **Umgesetzt** | Schmales Profil-DTO (`firstName`, `lastName`) verhindert Rollen-Over-Posting; eigener Passwortwechsel prüft `currentPassword`; Admins können Passwörter anderer Benutzer neu setzen; direkt auf der Angular-Seite **My Profile** nutzbar. |
 
 ---
 
@@ -185,9 +187,6 @@ Basis-URL: `http://localhost:5080` · Fehlerformat: RFC 9457 `application/proble
 
 ## Bewusst ausgelassene Punkte aufgrund der Zeitbegrenzung
 
-- **Benutzerdaten aktualisieren & Passwort-Reset:** Wurden bewusst nicht als vereinfachter Überschreib-Endpunkt umgesetzt. Eine produktionstaugliche Lösung erfordert:
-  1. Getrennte DTOs und Berechtigungsregeln für Selbst-Updates vs. Admin-Updates (um Rollen-Eskalation per Over-Posting auszuschließen).
-  2. Verifizierung des bisherigen Passworts (`currentPassword`) bei authentifiziertem Passwortwechsel.
-  3. Zeitlich begrenzte, einmalig verwendbare kryptografische Reset-Tokens mit Out-of-Band-Versand (E-Mail/SMTP) und Anti-Enumeration-Antworten für vergessene Passwörter.
+- **„Passwort vergessen“-E-Mail-Reset-Flow (Out-of-Band-Token-Versand):** Authentifizierte Passwortwechsel (mit Prüfung von `currentPassword`) sowie Passwort-Resets durch Admins sind umgesetzt; ein unauthentifizierter „Passwort vergessen“-Prozess mit zeitlich begrenzten, einmalig verwendbaren kryptografischen Reset-Tokens per E-Mail/SMTP und Anti-Enumeration-Antworten wurde als zukünftige Erweiterung zurückgestellt.
 - **E-Mail-Verifizierungsfluss:** Eine anonyme Registrierung via `POST /api/users` gibt bereits Anti-Enumeration-konform `202 Accepted` zurück, aktiviert das Konto im MVP aber direkt; im Produktivbetrieb würde die Freischaltung über einen signierten Bestätigungslink erfolgen.
 - **Automatisierte Frontend-E2E-Tests (Playwright/Cypress):** Der Fokus der Testabdeckung liegt auf umfassenden Backend-Unit- und HTTP-Integrationstests; Browser-E2E-Tests wurden im Rahmen des 4–5-Stunden-MVPs zurückgestellt.

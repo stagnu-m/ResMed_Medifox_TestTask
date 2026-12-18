@@ -83,6 +83,46 @@ public sealed class UsersController(IUserService userService) : ControllerBase
     }
 
     /// <summary>
+    /// Updates a user's profile name (FirstName, LastName). Admins may update any user;
+    /// regular users may only update their own profile.
+    /// </summary>
+    [HttpPut("{id:guid}")]
+    [Authorize]
+    [ProducesResponseType(typeof(UserResponse), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ValidationProblemDetails), StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status403Forbidden)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status404NotFound)]
+    public async Task<ActionResult<UserResponse>> Update(
+        Guid id,
+        [FromBody] UpdateUserRequest request,
+        CancellationToken ct)
+    {
+        var result = await userService.UpdateAsync(id, request, User.ToCallerContext(), ct);
+        return result.IsSuccess ? Ok(result.Value) : this.ToProblemResult(result);
+    }
+
+    /// <summary>
+    /// Changes a user's password. Changing your own password requires verifying <c>currentPassword</c>;
+    /// Admins may set a new password for another user without knowing their current password.
+    /// </summary>
+    [HttpPut("{id:guid}/password")]
+    [Authorize]
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    [ProducesResponseType(typeof(ValidationProblemDetails), StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status403Forbidden)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status404NotFound)]
+    public async Task<IActionResult> ChangePassword(
+        Guid id,
+        [FromBody] ChangePasswordRequest request,
+        CancellationToken ct)
+    {
+        var result = await userService.ChangePasswordAsync(id, request, User.ToCallerContext(), ct);
+        return result.IsSuccess ? NoContent() : this.ToProblemResult(result);
+    }
+
+    /// <summary>
     /// Soft-deletes (deactivates) a user account. Admins may deactivate other users;
     /// regular users may deactivate their own account.
     /// </summary>
