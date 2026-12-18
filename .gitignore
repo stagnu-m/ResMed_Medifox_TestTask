@@ -33,6 +33,8 @@ npm-debug.log*
 dist/
 *.zip
 .nuget/
+.local/
+Library/
 .superpowers/
 .gemini/
 .impeccable/

@@ -1,0 +1,253 @@
+using Microsoft.AspNetCore.Identity;
+using Microsoft.Data.Sqlite;
+using Microsoft.EntityFrameworkCore;
+using UserManagement.Api.Common;
+using UserManagement.Api.Contracts;
+using UserManagement.Api.Data;
+using UserManagement.Api.Domain;
+using UserManagement.Api.Services;
+
+namespace UserManagement.Api.Tests.Unit;
+
+public sealed class UserServiceTests : IAsyncLifetime
+{
+    private SqliteConnection _connection = null!;
+    private AppDbContext _db = null!;
+    private PasswordHasher<User> _passwordHasher = null!;
+    private UserService _userService = null!;
+
+    public async Task InitializeAsync()
+    {
+        _connection = new SqliteConnection("Data Source=:memory:");
+        await _connection.OpenAsync();
+
+        var options = new DbContextOptionsBuilder<AppDbContext>()
+            .UseSqlite(_connection)
+            .Options;
+
+        _db = new AppDbContext(options);
+        await _db.Database.MigrateAsync();
+
+        _passwordHasher = new PasswordHasher<User>();
+        _userService = new UserService(_db, _passwordHasher);
+    }
+
+    public async Task DisposeAsync()
+    {
+        await _db.DisposeAsync();
+        await _connection.DisposeAsync();
+    }
+
+    [Fact]
+    public async Task CreateAsync_AnonymousUser_CreatesNormalizedUserWithHashedPassword_AndReturnsAccepted()
+    {
+        var request = new CreateUserRequest("  Jane.Doe@Example.COM ", "Strong!Password2026#", " Jane ", " Doe ");
+        var result = await _userService.CreateAsync(request, CallerContext.Anonymous);
+
+        Assert.True(result.IsSuccess);
+        Assert.NotNull(result.Value);
+        Assert.True(result.Value.IsAnonymousAccepted);
+        Assert.False(string.IsNullOrWhiteSpace(result.Value.AcceptedMessage));
+
+        var saved = await _db.Users.SingleAsync(u => u.Email == "jane.doe@example.com");
+        Assert.Equal("Jane", saved.FirstName);
+        Assert.Equal("Doe", saved.LastName);
+        Assert.Equal(UserRole.User, saved.Role);
+        Assert.True(saved.IsActive);
+        Assert.NotEqual(request.Password, saved.PasswordHash);
+        Assert.Equal(
+            PasswordVerificationResult.Success,
+            _passwordHasher.VerifyHashedPassword(saved, saved.PasswordHash, request.Password));
+    }
+
+    [Fact]
+    public async Task CreateAsync_AnonymousDuplicateEmail_ReturnsIdenticalAccepted_WithoutCreatingDuplicate()
+    {
+        var first = await _userService.CreateAsync(
+            new CreateUserRequest("dup@example.com", "Strong!Password2026#", "First", "User"),
+            CallerContext.Anonymous);
+
+        var second = await _userService.CreateAsync(
+            new CreateUserRequest("DUP@example.com", "Another!Password2026#", "Second", "User"),
+            CallerContext.Anonymous);
+
+        Assert.True(first.IsSuccess);
+        Assert.True(second.IsSuccess);
+        Assert.True(second.Value!.IsAnonymousAccepted);
+        Assert.Equal(first.Value!.AcceptedMessage, second.Value.AcceptedMessage);
+        Assert.Equal(1, await _db.Users.CountAsync(u => u.Email == "dup@example.com"));
+    }
+
+    [Fact]
+    public async Task CreateAsync_AdminDuplicateEmail_ReturnsConflict()
+    {
+        var adminCaller = new CallerContext(Guid.NewGuid(), UserRole.Admin);
+        var first = await _userService.CreateAsync(
+            new CreateUserRequest("admin-created@example.com", "Strong!Password2026#", "Jane", "Doe", UserRole.Admin),
+            adminCaller);
+        var duplicate = await _userService.CreateAsync(
+            new CreateUserRequest("ADMIN-CREATED@example.com", "Strong!Password2026#", "Jane", "Two", UserRole.User),
+            adminCaller);
+
+        Assert.True(first.IsSuccess);
+        Assert.False(first.Value!.IsAnonymousAccepted);
+        Assert.Equal(UserRole.Admin, first.Value.CreatedUser!.Role);
+        Assert.Equal(ServiceErrorKind.Conflict, duplicate.ErrorKind);
+    }
+
+    [Fact]
+    public async Task CreateAsync_BlocksPrivilegeEscalation_ForAnonymousAdminAndAuthenticatedRegularUser()
+    {
+        var anonAdmin = await _userService.CreateAsync(
+            new CreateUserRequest("hacker@example.com", "Strong!Password2026#", "Hack", "Er", UserRole.Admin),
+            CallerContext.Anonymous);
+
+        var regularCaller = new CallerContext(Guid.NewGuid(), UserRole.User);
+        var userCreatingAccount = await _userService.CreateAsync(
+            new CreateUserRequest("friend@example.com", "Strong!Password2026#", "Friend", "User", UserRole.User),
+            regularCaller);
+
+        Assert.Equal(ServiceErrorKind.Forbidden, anonAdmin.ErrorKind);
+        Assert.Equal(ServiceErrorKind.Forbidden, userCreatingAccount.ErrorKind);
+        Assert.Equal(0, await _db.Users.CountAsync());
+    }
+
+    [Fact]
+    public async Task GetByIdAsync_EnforcesSelfOrAdminRbac_BeforeDatabaseLookup()
+    {
+        var userA = SeedUser("a@example.com", UserRole.User, DateTimeOffset.UtcNow);
+        var userB = SeedUser("b@example.com", UserRole.User, DateTimeOffset.UtcNow);
+        _db.Users.AddRange(userA, userB);
+        await _db.SaveChangesAsync();
+
+        var callerA = new CallerContext(userA.Id, UserRole.User);
+        var adminCaller = new CallerContext(Guid.NewGuid(), UserRole.Admin);
+
+        var selfResult = await _userService.GetByIdAsync(userA.Id, callerA);
+        var otherResult = await _userService.GetByIdAsync(userB.Id, callerA);
+        var missingAsUser = await _userService.GetByIdAsync(Guid.NewGuid(), callerA);
+        var adminExisting = await _userService.GetByIdAsync(userB.Id, adminCaller);
+        var adminMissing = await _userService.GetByIdAsync(Guid.NewGuid(), adminCaller);
+
+        Assert.True(selfResult.IsSuccess);
+        Assert.Equal(userA.Email, selfResult.Value!.Email);
+        Assert.Equal(ServiceErrorKind.Forbidden, otherResult.ErrorKind);
+        Assert.Equal(ServiceErrorKind.Forbidden, missingAsUser.ErrorKind);
+        Assert.True(adminExisting.IsSuccess);
+        Assert.Equal(userB.Email, adminExisting.Value!.Email);
+        Assert.Equal(ServiceErrorKind.NotFound, adminMissing.ErrorKind);
+    }
+
+    [Fact]
+    public async Task ListAsync_ForbidsRegularUser_AndReturnsPaginatedFilteredSortedResultsForAdmin()
+    {
+        var baseTime = new DateTimeOffset(2026, 12, 18, 10, 0, 0, TimeSpan.Zero);
+        var u1 = SeedUser("alpha@example.com", UserRole.User, baseTime.AddMinutes(1), firstName: "Alpha", lastName: "One", isActive: true);
+        var u2 = SeedUser("beta@example.com", UserRole.Admin, baseTime.AddMinutes(2), firstName: "Beta", lastName: "Two", isActive: true);
+        var u3 = SeedUser("gamma@example.com", UserRole.User, baseTime.AddMinutes(3), firstName: "Gamma", lastName: "AlphaSon", isActive: false);
+        _db.Users.AddRange(u1, u2, u3);
+        await _db.SaveChangesAsync();
+
+        var userCaller = new CallerContext(u1.Id, UserRole.User);
+        var adminCaller = new CallerContext(u2.Id, UserRole.Admin);
+
+        var forbidden = await _userService.ListAsync(new UserQueryParameters(), userCaller);
+        Assert.Equal(ServiceErrorKind.Forbidden, forbidden.ErrorKind);
+
+        var page1 = await _userService.ListAsync(new UserQueryParameters { Page = 1, PageSize = 2 }, adminCaller);
+        Assert.True(page1.IsSuccess);
+        Assert.Equal(3, page1.Value!.TotalCount);
+        Assert.Equal(2, page1.Value.TotalPages);
+        Assert.Equal(2, page1.Value.Items.Count);
+        Assert.Equal(u3.Id, page1.Value.Items[0].Id); // CreatedAtUtc DESC
+        Assert.Equal(u2.Id, page1.Value.Items[1].Id);
+
+        var searchFiltered = await _userService.ListAsync(
+            new UserQueryParameters { Search = "ALPHA", Role = UserRole.User, IsActive = true },
+            adminCaller);
+        Assert.True(searchFiltered.IsSuccess);
+        Assert.Single(searchFiltered.Value!.Items);
+        Assert.Equal(u1.Id, searchFiltered.Value.Items[0].Id);
+    }
+
+    [Fact]
+    public async Task DeactivateAsync_AllowsRegularUserSelfDelete_BlocksOtherIds_AndBlocksAdminSelfDelete()
+    {
+        var regular = SeedUser("regular@example.com", UserRole.User, DateTimeOffset.UtcNow);
+        var other = SeedUser("other@example.com", UserRole.User, DateTimeOffset.UtcNow);
+        var admin = SeedUser("admin@example.com", UserRole.Admin, DateTimeOffset.UtcNow);
+        _db.Users.AddRange(regular, other, admin);
+        await _db.SaveChangesAsync();
+
+        var regularCaller = new CallerContext(regular.Id, UserRole.User);
+        var adminCaller = new CallerContext(admin.Id, UserRole.Admin);
+
+        var userDeleteOther = await _userService.DeactivateAsync(other.Id, regularCaller);
+        var userDeleteMissing = await _userService.DeactivateAsync(Guid.NewGuid(), regularCaller);
+        var userDeleteSelf = await _userService.DeactivateAsync(regular.Id, regularCaller);
+        var adminDeleteSelf = await _userService.DeactivateAsync(admin.Id, adminCaller);
+        var adminDeleteOther = await _userService.DeactivateAsync(other.Id, adminCaller);
+        var adminDeleteMissing = await _userService.DeactivateAsync(Guid.NewGuid(), adminCaller);
+
+        Assert.Equal(ServiceErrorKind.Forbidden, userDeleteOther.ErrorKind);
+        Assert.Equal(ServiceErrorKind.Forbidden, userDeleteMissing.ErrorKind);
+        Assert.True(userDeleteSelf.IsSuccess);
+        Assert.Equal(ServiceErrorKind.Conflict, adminDeleteSelf.ErrorKind);
+        Assert.True(adminDeleteOther.IsSuccess);
+        Assert.Equal(ServiceErrorKind.NotFound, adminDeleteMissing.ErrorKind);
+
+        var reloadedRegular = await _db.Users.AsNoTracking().SingleAsync(u => u.Id == regular.Id);
+        var reloadedOther = await _db.Users.AsNoTracking().SingleAsync(u => u.Id == other.Id);
+        var reloadedAdmin = await _db.Users.AsNoTracking().SingleAsync(u => u.Id == admin.Id);
+        Assert.False(reloadedRegular.IsActive);
+        Assert.NotNull(reloadedRegular.DeactivatedAtUtc);
+        Assert.False(reloadedOther.IsActive);
+        Assert.True(reloadedAdmin.IsActive);
+    }
+
+    [Fact]
+    public async Task DbInitializer_IdempotentlySeedsDemoAdminAndRegularUser()
+    {
+        await DbInitializer.InitializeAsync(_db, _passwordHasher, seedDemoUsers: true);
+        await DbInitializer.InitializeAsync(_db, _passwordHasher, seedDemoUsers: true);
+
+        var users = await _db.Users.AsNoTracking().OrderBy(u => u.Email).ToListAsync();
+        Assert.Equal(2, users.Count);
+
+        var admin = Assert.Single(users, u => u.Email == DbInitializer.DemoAdminEmail);
+        var regular = Assert.Single(users, u => u.Email == DbInitializer.DemoUserEmail);
+
+        Assert.Equal(UserRole.Admin, admin.Role);
+        Assert.Equal(UserRole.User, regular.Role);
+        Assert.Equal(
+            PasswordVerificationResult.Success,
+            _passwordHasher.VerifyHashedPassword(admin, admin.PasswordHash, DbInitializer.DemoAdminPassword));
+        Assert.Equal(
+            PasswordVerificationResult.Success,
+            _passwordHasher.VerifyHashedPassword(regular, regular.PasswordHash, DbInitializer.DemoUserPassword));
+    }
+
+    private User SeedUser(
+        string email,
+        UserRole role,
+        DateTimeOffset createdAtUtc,
+        string firstName = "Test",
+        string lastName = "User",
+        bool isActive = true)
+    {
+        var user = new User
+        {
+            Id = Guid.NewGuid(),
+            Email = email,
+            FirstName = firstName,
+            LastName = lastName,
+            PasswordHash = string.Empty,
+            Role = role,
+            IsActive = isActive,
+            CreatedAtUtc = createdAtUtc,
+            DeactivatedAtUtc = isActive ? null : createdAtUtc
+        };
+        user.PasswordHash = _passwordHasher.HashPassword(user, "Seeded!Password2026#");
+        return user;
+    }
+}
