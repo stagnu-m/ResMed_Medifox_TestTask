@@ -1,0 +1,153 @@
+🌐 [English](README.md) | **Deutsch**
+
+# User Management API (ASP.NET Core 10 + Angular 22)
+
+Ein sauber strukturiertes, sicheres und gut testbares User-Management-MVP auf Basis von **C# / ASP.NET Core 10**, **EF Core 10 (SQLite)**, **JWT-Bearer-Authentifizierung**, **Swagger / OpenAPI** sowie einem schlanken **Angular-22**-Standalone-Frontend.
+
+---
+
+## Schnellstart
+
+### Voraussetzungen
+- [.NET 10 SDK](https://dotnet.microsoft.com/) (`net10.0`)
+- [Node.js 22+](https://nodejs.org/) & npm (nur erforderlich, falls das Angular-Frontend gestartet werden soll)
+- Optional: Docker / Docker Compose
+
+### 1. Backend-API starten (ohne externe Abhängigkeiten)
+
+```bash
+dotnet run --project src/UserManagement.Api
+```
+
+Beim Start im `Development`-Modus führt die API automatisch folgende Schritte aus:
+1. Wendet die EF-Core-SQLite-Migrationen an (`App_Data/usermanagement.db`).
+2. Legt idempotent zwei Demo-Konten an, sodass alle Funktionen sofort getestet werden können.
+3. Stellt API und Swagger UI unter **`http://localhost:5080`** bereit:
+   - **Swagger UI:** `http://localhost:5080/swagger`
+   - **OpenAPI-JSON:** `http://localhost:5080/swagger/v1/swagger.json` (zusätzlich statisch im Repo unter [`swagger.json`](swagger.json))
+   - **Health Check:** `http://localhost:5080/health`
+
+#### Vorbefüllte Demo-Konten (`Development`)
+
+| Rolle | E-Mail | Passwort |
+|---|---|---|
+| **Admin** | `admin@medifox.local` | `Admin!Medifox2026#` |
+| **Regulärer Benutzer** | `user@medifox.local` | `User!Medifox2026#` |
+
+> **Geschützte Endpunkte in Swagger UI testen:**
+> 1. `POST /api/auth/login` mit einem der obigen Demo-Konten ausführen.
+> 2. Den Wert von `accessToken` aus der Antwort kopieren.
+> 3. In Swagger UI oben rechts auf **Authorize** klicken und das Token einfügen (ohne das Präfix `Bearer `).
+
+### 2. Automatisierte Tests ausführen
+
+```bash
+dotnet test
+```
+
+Führt 24 automatisierte Unit- und `WebApplicationFactory`-Integrationstests aus (Passwort-Hashing, JWT-Claim-Hygiene, RBAC `401`/`403`, Schutz gegen E-Mail-Enumeration `202`, SQL-Injection-Sicherheit bei Sonderzeichen im Passwort, Paginierung/Filterung, Soft Delete, Validierung mit RFC-9457-`ProblemDetails` und OpenAPI-Generierung).
+
+### 3. Minimales Angular-Frontend starten (optional)
+
+In einem zweiten Terminal (während die API auf Port `5080` läuft):
+
+```bash
+npm --prefix client install
+npm --prefix client start
+```
+
+Anschließend **`http://localhost:4200`** öffnen. Der Entwicklungsserver leitet `/api/*` über [`client/proxy.conf.json`](client/proxy.conf.json) direkt an `http://localhost:5080` weiter (keine CORS-Probleme; zusätzlich ist CORS für `http://localhost:4200` im `Development`-Modus aktiviert).
+
+### 4. Start via Docker Compose (optional)
+
+```bash
+docker compose up --build
+```
+
+Stellt API und Swagger UI unter **`http://localhost:5080/swagger`** mit persistentem SQLite-Volume (`usermanagement_data`) bereit.
+
+### 5. Sauberes Abgabe-ZIP erstellen
+
+```bash
+./scripts/package-zip.sh
+```
+
+Erzeugt `dist/UserManagement-Submission.zip` ohne `bin/`, `obj/`, `node_modules/`, `dist/`, `.git/` oder lokale `.db`-Dateien.
+
+---
+
+## API-Übersicht & Sicherheitsmatrix
+
+Basis-URL: `http://localhost:5080` · Fehlerformat: RFC 9457 `application/problem+json` (`ProblemDetails` / `ValidationProblemDetails`).
+
+| Methode & Route | Berechtigung | Verhalten & Statuscodes |
+|---|---|---|
+| `POST /api/auth/login` | Anonym | Prüft Zugangsdaten und Aktiv-Status. Liefert `200 OK` (`AuthResponse`) oder eine identische generische `401 Unauthorized`-Antwort (mit Dummy-PBKDF2-Prüfung zur Laufzeitangleichung). |
+| `POST /api/users` | Anonym (nur `User`) oder `Admin` (beliebige Rolle) | **Anonym:** Liefert stets `202 Accepted` mit generischer Meldung – sowohl bei neuer als auch bei bereits existierender E-Mail (verhindert E-Mail-Enumeration). Anforderung der Rolle `Admin` liefert `403 Forbidden`.<br>**Admin:** Liefert `201 Created` (inkl. `Location`-Header) bzw. `409 Conflict` bei doppelter E-Mail.<br>**Angemeldeter regulärer `User`:** `403 Forbidden`. |
+| `GET /api/users/{id}` | Authentifiziert (`Admin` oder `sub == id`) | Liefert `200 OK` (`UserResponse`). Reguläre Benutzer erhalten bei fremden IDs **und** bei nicht existierenden GUIDs bereits *vor* der Datenbankabfrage `403 Forbidden` (verhindert IDOR und GUID-Enumeration). Admins erhalten `404 Not Found` für unbekannte IDs. |
+| `GET /api/users` | Nur `Admin` | Paginierte Benutzerliste (`page >= 1`, `1 <= pageSize <= 100`) mit optionalen Filtern `search` (Vorname, Nachname, E-Mail), `role` und `isActive`. Deterministisch sortiert nach `CreatedAtUtc` absteigend. Liefert `401` (anonym), `403` (regulärer Benutzer) bzw. `400` bei ungültigen Paginierungsparametern. |
+| `DELETE /api/users/{id}` | Authentifiziert (`Admin` oder regulärer `User` für `sub == id`) | Soft Delete / Deaktivierung (`IsActive = false`, `DeactivatedAtUtc = UtcNow`, Antwort `204 No Content`). Deaktivierte Konten können sich nicht mehr anmelden. Reguläre Benutzer können sich selbst deaktivieren (`403` bei fremden IDs). Admins erhalten `409 Conflict` beim Versuch, sich selbst zu deaktivieren (Schutz vor Selbst-Aussperrung). |
+
+### Passwortrichtlinie & Schutz vor SQL-Injection
+- Passwörter müssen **16–128 Zeichen** lang sein und mindestens einen Großbuchstaben, einen Kleinbuchstaben, eine Ziffer sowie ein Sonderzeichen (`[^a-zA-Z0-9]`) enthalten.
+- Alle Datenbankabfragen sind über EF Core vollständig parametrisiert; Klartextpasswörter werden ausschließlich an `PasswordHasher<User>` (PBKDF2-HMAC-SHA512, 128-Bit-Salt, 100.000 Iterationen) übergeben. Sonderzeichen wie `'`, `;` oder `--` werden sicher verarbeitet, ohne Risiko einer SQL-Injection.
+
+### Datensparsames JWT-Design (keine PII im Token)
+- Signiert mit HMAC-SHA256 (`Jwt:SigningKey` >= 32 Bytes, beim Start validiert).
+- Enthält ausschließlich nicht-personenbezogene Claims: `sub` (Benutzer-`Guid`), `role` (`Admin` / `User`), `jti`, `iss`, `aud`, `exp`.
+- E-Mail-Adresse und Name werden bewusst **nicht** im JWT abgelegt, sondern beim Login über `AuthResponse.user` bzw. beim Neuladen über `GET /api/users/{sub}` bezogen.
+
+---
+
+## Architekturentscheidungen & Abwägungen
+
+1. **Feature-orientierte 2-Projekt-Lösung (`src/UserManagement.Api` + `tests/UserManagement.Api.Tests`)**
+   - *Entscheidung:* Klare interne Schichtentrennung (`Controllers/` -> `Services/` -> `Data/` + `Domain/` + `Contracts/`) innerhalb eines API-Projekts statt einer 4-Projekt-Onion-Architektur mit MediatR und AutoMapper.
+   - *Begründung:* Für ein fokussiertes MVP mit einem Aggregat (`User`) erzeugen zusätzliche Assemblies und Mediator-Boilerplate unnötige Indirektion ohne funktionalen Mehrwert. Geschäftslogik und RBAC liegen sauber in testbaren Services (`AuthService`, `UserService`), während Controller schlanke HTTP-Adapter bleiben. Bei weiterem Wachstum lassen sich die bestehenden Namespaces nahtlos in separate Projekte aufteilen.
+
+2. **EF Core 10 + SQLite + versioniertes SQL-Migrationsskript**
+   - *Entscheidung:* SQLite (`Microsoft.EntityFrameworkCore.Sqlite`) mit eingecheckten EF-Core-Migrationen (`src/UserManagement.Api/Data/Migrations/`) sowie exportiertem DDL-Skript (`migrations/001_InitialCreate.sql`).
+   - *Begründung:* Im Gegensatz zum EF-InMemory-Provider erzwingt SQLite echte relationale Constraints (Unique-Index `IX_Users_Email`) und führt echtes SQL aus, benötigt jedoch keinerlei lokale Datenbank-Installation für Reviewer. `DateTimeOffset`-Spalten nutzen einen ISO-8601-UTC-`ValueConverter`, sodass `ORDER BY CreatedAtUtc DESC` zuverlässig in SQLite übersetzt wird.
+
+3. **Defense-in-Depth für RBAC & Anti-Enumeration**
+   - *Entscheidung:* Rollen- und Besitzprüfungen greifen sowohl über `[Authorize]`-Attribute als auch explizit im `UserService` (via `CallerContext`) *vor* Datenbankabfragen; anonyme Registrierungen liefern stets `202 Accepted`; JWTs bleiben frei von PII.
+   - *Begründung:* Schützt wirksam gegen IDOR, GUID-Probing, E-Mail-Enumeration und ungewollte PII-Offenlegung im Token – bei minimaler Komplexität.
+
+4. **Integriertes .NET-10-OpenAPI + Swagger UI**
+   - *Entscheidung:* Kombination aus `Microsoft.AspNetCore.OpenApi` (mit eigenem Bearer-`IOpenApiDocumentTransformer` und XML-Kommentaren) und `Swashbuckle.AspNetCore.SwaggerUI`.
+   - *Begründung:* Vermeidet `Microsoft.OpenApi`-v1/v2-Konflikte unter .NET 10 und bietet gleichzeitig die gewohnte interaktive Swagger UI inklusive Bearer-Authorize-Button und statischer `swagger.json`.
+
+5. **Schlankes Angular-22-Standalone-Frontend**
+   - *Entscheidung:* Standalone-Komponenten, Angular Signals, funktionale `HttpInterceptorFn` & Route-Guards, keine externen UI-Frameworks und lokale Entwicklung über `proxy.conf.json`.
+   - *Begründung:* Demonstriert den vollständigen End-to-End-Fluss (Login, Registrierung, eigenes Profil inkl. Selbst-Deaktivierung, Admin-Übersicht mit Paginierung/Filtern/Anlage/Deaktivierung) bei minimalem Footprint (~90 kB gzipped).
+
+---
+
+## Umfang & Bewertung optionaler Erweiterungen
+
+| Optionale Erweiterung aus der Aufgabe | Status | Einordnung |
+|---|---|---|
+| **Suche & Filterung** (`search`, `role`, `isActive`) | **Umgesetzt** | Kompakt und parametrisiert über `IQueryable<User>` in `GET /api/users`. |
+| **Soft Delete / Konto deaktivieren** (`DELETE /api/users/{id}`) | **Umgesetzt** | Bewahrt Nachvollziehbarkeit (`IsActive`, `DeactivatedAtUtc`), sperrt deaktivierte Logins, erlaubt Selbst-Deaktivierung für reguläre Benutzer und verhindert Admin-Selbst-Aussperrung. |
+| **Benutzerdaten aktualisieren & Passwort-Reset** | **Bewusst ausgelassen (Zeitbudget)** | Siehe Abschnitt unten. |
+
+---
+
+## Ideen für zukünftige Erweiterungen
+
+- **Refresh-Tokens & sofortige Token-Revokation:** Kurzlebige Access-Tokens (5–10 Min.) kombiniert mit gehashten, rotierenden Refresh-Tokens sowie einer `SecurityStamp`-Prüfung, damit deaktivierte Konten sofort keinen API-Zugriff mehr haben.
+- **Rate Limiting & Brute-Force-Schutz:** ASP.NET Core `RateLimiter`-Policies pro IP und Konto für `/api/auth/login` und `/api/users` sowie progressiver Login-Lockout.
+- **Audit-Trail:** Append-only-Tabelle `AuditEvents` zur revisionssicheren Protokollierung von Logins, Rollenänderungen, Kontoanlagen und Deaktivierungen (Akteur, Ziel-ID, Zeitstempel, Korrelations-ID).
+- **Produktions-Datenbank & Browser-Auth-Härtung:** Wechsel des EF-Providers auf PostgreSQL für Multi-Instanz-Betrieb, Verwaltung von Signaturschlüsseln in einem Secret Manager (Azure Key Vault / AWS Secrets Manager) inklusive Key-Rotation (`kid`) sowie BFF-Pattern mit `HttpOnly; Secure; SameSite=Strict`-Cookies statt `sessionStorage`.
+- **Observability:** OpenTelemetry-Tracing/-Metriken und strukturiertes JSON-Logging mit strikter Redaktion sensibler Daten.
+
+---
+
+## Bewusst ausgelassene Punkte aufgrund der Zeitbegrenzung
+
+- **Benutzerdaten aktualisieren & Passwort-Reset:** Wurden bewusst nicht als vereinfachter Überschreib-Endpunkt umgesetzt. Eine produktionstaugliche Lösung erfordert:
+  1. Getrennte DTOs und Berechtigungsregeln für Selbst-Updates vs. Admin-Updates (um Rollen-Eskalation per Over-Posting auszuschließen).
+  2. Verifizierung des bisherigen Passworts (`currentPassword`) bei authentifiziertem Passwortwechsel.
+  3. Zeitlich begrenzte, einmalig verwendbare kryptografische Reset-Tokens mit Out-of-Band-Versand (E-Mail/SMTP) und Anti-Enumeration-Antworten für vergessene Passwörter.
+- **E-Mail-Verifizierungsfluss:** Eine anonyme Registrierung via `POST /api/users` gibt bereits Anti-Enumeration-konform `202 Accepted` zurück, aktiviert das Konto im MVP aber direkt; im Produktivbetrieb würde die Freischaltung über einen signierten Bestätigungslink erfolgen.
+- **Automatisierte Frontend-E2E-Tests (Playwright/Cypress):** Der Fokus der Testabdeckung liegt auf umfassenden Backend-Unit- und HTTP-Integrationstests; Browser-E2E-Tests wurden im Rahmen des 4–5-Stunden-MVPs zurückgestellt.

@@ -1,0 +1,19 @@
+services:
+  api:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    ports:
+      - "5080:5080"
+    environment:
+      ASPNETCORE_ENVIRONMENT: Development
+      ConnectionStrings__DefaultConnection: Data Source=/app/App_Data/usermanagement.db
+      # Demo key for local evaluation only. Override via secrets/env in production.
+      Jwt__SigningKey: docker-dev-medifox-jwt-signing-key-replace-in-prod-2026!
+      EnableSwagger: "true"
+      SeedDemoUsers: "true"
+    volumes:
+      - usermanagement_data:/app/App_Data
+
+volumes:
+  usermanagement_data:
