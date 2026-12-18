@@ -28,6 +28,7 @@ zip -r "${ZIP_PATH}" \
   -x "*.DS_Store" \
   -x "*/.nuget/*" \
   -x "*/.idea/*" \
-  -x "*.user"
+  -x "*.user" \
+  -x "readme/IMPLEMENTATION_PLAN.md"
 
 echo "Created clean submission archive: ${ZIP_PATH}"

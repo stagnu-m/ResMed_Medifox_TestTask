@@ -15,5 +15,14 @@ services:
     volumes:
       - usermanagement_data:/app/App_Data
 
+  frontend:
+    build:
+      context: ..
+      dockerfile: devops/Dockerfile.frontend
+    ports:
+      - "4200:80"
+    depends_on:
+      - api
+
 volumes:
   usermanagement_data:

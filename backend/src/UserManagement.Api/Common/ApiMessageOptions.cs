@@ -26,6 +26,8 @@ public sealed class ApiMessageOptions
         "Current password is required to change your own password.";
     public string InvalidCurrentPassword { get; init; } =
         "Current password is incorrect.";
+    public string NewPasswordMustDiffer { get; init; } =
+        "New password must be different from your current password.";
     public string AdminCannotDeactivateSelf { get; init; } =
         "Administrators cannot deactivate their own account.";
     public string UserNotFound { get; init; } = "User not found.";

@@ -2,6 +2,7 @@ using System.IdentityModel.Tokens.Jwt;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
+using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using UserManagement.Api.Contracts;
@@ -330,6 +331,65 @@ public sealed class UsersApiIntegrationTests
         client.DefaultRequestHeaders.Authorization = null;
         var relogin = await LoginAsync(client, DbInitializer.DemoUserEmail, resetPassword);
         Assert.Equal(userAuth.User.Id, relogin.User.Id);
+    }
+
+    [Fact]
+    public async Task DeactivatedUser_ExistingJwtIsImmediatelyRejectedWith401()
+    {
+        await using var factory = new ApiWebApplicationFactory();
+        using var client = factory.CreateClient();
+
+        var adminAuth = await LoginAsync(client, DbInitializer.DemoAdminEmail, DbInitializer.DemoAdminPassword);
+        var userAuth = await LoginAsync(client, DbInitializer.DemoUserEmail, DbInitializer.DemoUserPassword);
+
+        // Sanity check: token works before deactivation.
+        SetBearer(client, userAuth.AccessToken);
+        var beforeDeactivate = await client.GetAsync($"/api/users/{userAuth.User.Id}");
+        Assert.Equal(HttpStatusCode.OK, beforeDeactivate.StatusCode);
+
+        // Admin deactivates the user while their JWT is still unexpired.
+        SetBearer(client, adminAuth.AccessToken);
+        var deactivateRes = await client.DeleteAsync($"/api/users/{userAuth.User.Id}");
+        Assert.Equal(HttpStatusCode.NoContent, deactivateRes.StatusCode);
+
+        // Previously valid JWT must now be rejected immediately.
+        SetBearer(client, userAuth.AccessToken);
+        var afterGet = await client.GetAsync($"/api/users/{userAuth.User.Id}");
+        var afterPut = await client.PutAsJsonAsync(
+            $"/api/users/{userAuth.User.Id}",
+            new UpdateUserRequest("Still", "Trying"));
+
+        Assert.Equal(HttpStatusCode.Unauthorized, afterGet.StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, afterPut.StatusCode);
+    }
+
+    [Fact]
+    public async Task InvalidEnumNumbers_AndSamePasswordReuse_Return400BadRequest()
+    {
+        await using var factory = new ApiWebApplicationFactory();
+        using var client = factory.CreateClient();
+
+        var adminAuth = await LoginAsync(client, DbInitializer.DemoAdminEmail, DbInitializer.DemoAdminPassword);
+        SetBearer(client, adminAuth.AccessToken);
+
+        using var badRoleContent = new StringContent(
+            """{"email":"enum99@example.com","password":"Strong!Password2026#","firstName":"Bad","lastName":"Role","role":99}""",
+            Encoding.UTF8,
+            "application/json");
+        var badBodyRoleRes = await client.PostAsync("/api/users", badRoleContent);
+        var badQueryRoleRes = await client.GetAsync("/api/users?role=99");
+
+        Assert.Equal(HttpStatusCode.BadRequest, badBodyRoleRes.StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, badQueryRoleRes.StatusCode);
+
+        var userAuth = await LoginAsync(client, DbInitializer.DemoUserEmail, DbInitializer.DemoUserPassword);
+        SetBearer(client, userAuth.AccessToken);
+        var samePassRes = await client.PutAsJsonAsync(
+            $"/api/users/{userAuth.User.Id}/password",
+            new ChangePasswordRequest(DbInitializer.DemoUserPassword, DbInitializer.DemoUserPassword));
+
+        Assert.Equal(HttpStatusCode.BadRequest, samePassRes.StatusCode);
+        Assert.Equal("application/problem+json", samePassRes.Content.Headers.ContentType?.MediaType);
     }
 
     private static async Task<AuthResponse> LoginAsync(HttpClient client, string email, string password)

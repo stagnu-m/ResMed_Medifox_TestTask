@@ -346,6 +346,21 @@ public sealed class UserServiceTests : IAsyncLifetime
             _passwordHasher.VerifyHashedPassword(reloadedOther, reloadedOther.PasswordHash, "ResetBy!Admin2026#"));
     }
 
+    [Fact]
+    public async Task ChangePasswordAsync_RejectsReusingSamePasswordForSelf()
+    {
+        var regular = SeedUser("samepass@example.com", UserRole.User, DateTimeOffset.UtcNow);
+        _db.Users.Add(regular);
+        await _db.SaveChangesAsync();
+
+        var result = await _userService.ChangePasswordAsync(
+            regular.Id,
+            new ChangePasswordRequest("Seeded!Password2026#", "Seeded!Password2026#"),
+            new CallerContext(regular.Id, UserRole.User));
+
+        Assert.Equal(ServiceErrorKind.Validation, result.ErrorKind);
+    }
+
     private User SeedUser(
         string email,
         UserRole role,

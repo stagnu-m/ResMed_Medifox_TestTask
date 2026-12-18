@@ -13,8 +13,8 @@ Ein sauber strukturiertes, sicheres und gut testbares User-Management-MVP auf Ba
 ├── README.md                  # Hauptdokumentation (Englisch)
 ├── backend/                   # ASP.NET Core 10 API, EF-Core-SQLite-Migrationen, xUnit-Tests, swagger.json
 ├── frontend/                  # Minimaler Angular-22-Standalone-Client + Dev-Proxy
-├── devops/                    # Dockerfile, docker-compose.yml, ZIP-Paketierungsskript
-└── readme/                    # Übersetzte Dokumentation (README.de.md) & Implementierungsplan
+├── devops/                    # Dockerfiles (API + Angular/Nginx), docker-compose.yml, ZIP-Paketierungsskript
+└── readme/                    # Übersetzte Dokumentation (README.de.md)
 ```
 
 ---
@@ -58,7 +58,7 @@ Beim Start im `Development`-Modus führt die API automatisch folgende Schritte a
 dotnet test backend/UserManagement.sln
 ```
 
-Führt 31 automatisierte Unit- und `WebApplicationFactory`-Integrationstests aus (Passwort-Hashing, JWT-Claim-Hygiene, RBAC `401`/`403`, Schutz gegen E-Mail-Enumeration `202`, SQL-Injection-Sicherheit bei Sonderzeichen im Passwort, Profil-Updates & Passwortwechsel, Paginierung/Filterung, Soft Delete, Validierung mit RFC-9457-`ProblemDetails`, konfigurierbare API-Meldungen, Verifizierung des optionalen SQL-Seeds und OpenAPI-Generierung).
+Führt 34 automatisierte Unit- und `WebApplicationFactory`-Integrationstests aus (Passwort-Hashing, JWT-Claim-Hygiene, sofortige JWT-Revokation bei Deaktivierung, RBAC `401`/`403`, Schutz gegen E-Mail-Enumeration `202`, SQL-Injection-Sicherheit bei Sonderzeichen im Passwort, strikte Enum-Validierung, Profil-Updates & Passwortwechsel, Paginierung/Filterung, Soft Delete, Validierung mit RFC-9457-`ProblemDetails`, konfigurierbare API-Meldungen, Verifizierung des optionalen SQL-Seeds und OpenAPI-Generierung).
 
 ### 3. Minimales Angular-Frontend starten (optional)
 
@@ -77,7 +77,7 @@ Anschließend **`http://localhost:4200`** öffnen. Der Entwicklungsserver leitet
 docker compose -f devops/docker-compose.yml up --build
 ```
 
-Stellt API und Swagger UI unter **`http://localhost:5080/swagger`** mit persistentem SQLite-Volume (`usermanagement_data`) bereit.
+Startet sowohl **API & Swagger UI** unter **`http://localhost:5080/swagger`** (mit persistentem SQLite-Volume `usermanagement_data`) als auch das **Angular-Frontend** (über Nginx mit `/api`-Proxy) unter **`http://localhost:4200`**.
 
 ### 5. 50 Dummy-Benutzer für Suche & Paginierung einspielen (optional)
 
@@ -127,8 +127,8 @@ Basis-URL: `http://localhost:5080` · Fehlerformat: RFC 9457 `application/proble
 | `GET /api/users/{id}` | Authentifiziert (`Admin` oder `sub == id`) | Liefert `200 OK` (`UserResponse`). Reguläre Benutzer erhalten bei fremden IDs **und** bei nicht existierenden GUIDs bereits *vor* der Datenbankabfrage `403 Forbidden` (verhindert IDOR und GUID-Enumeration). Admins erhalten `404 Not Found` für unbekannte IDs. |
 | `GET /api/users` | Nur `Admin` | Paginierte Benutzerliste (`page >= 1`, `1 <= pageSize <= 100`) mit optionalen Filtern `search` (Vorname, Nachname, E-Mail), `role` und `isActive`. Deterministisch sortiert nach `CreatedAtUtc` absteigend. Liefert `401` (anonym), `403` (regulärer Benutzer) bzw. `400` bei ungültigen Paginierungsparametern. |
 | `PUT /api/users/{id}` | Authentifiziert (`Admin` oder `sub == id`) | Aktualisiert `firstName` und `lastName` (schmales DTO verhindert Over-Posting von `role`/`isActive`). Liefert `200 OK` (`UserResponse`), `400`, `401`, `403` (vor DB-Abfrage für Nicht-Admins) oder `404`. |
-| `PUT /api/users/{id}/password` | Authentifiziert (`Admin` oder `sub == id`) | Ändert bzw. setzt das Passwort neu (inkl. 16–128-Zeichen-Komplexitätsprüfung). Beim eigenen Passwortwechsel muss `currentPassword` verifiziert werden; Admins können das Passwort anderer Benutzer direkt neu setzen. Liefert `204 No Content`, `400`, `401`, `403` oder `404`. |
-| `DELETE /api/users/{id}` | Authentifiziert (`Admin` oder regulärer `User` für `sub == id`) | Soft Delete / Deaktivierung (`IsActive = false`, `DeactivatedAtUtc = UtcNow`, Antwort `204 No Content`). Deaktivierte Konten können sich nicht mehr anmelden. Reguläre Benutzer können sich selbst deaktivieren (`403` bei fremden IDs). Admins erhalten `409 Conflict` beim Versuch, sich selbst zu deaktivieren (Schutz vor Selbst-Aussperrung). |
+| `PUT /api/users/{id}/password` | Authentifiziert (`Admin` oder `sub == id`) | Ändert bzw. setzt das Passwort neu (inkl. 16–128-Zeichen-Komplexitätsprüfung). Beim eigenen Passwortwechsel muss `currentPassword` verifiziert und ein abweichendes neues Passwort gewählt werden; Admins können das Passwort anderer Benutzer direkt neu setzen. Liefert `204 No Content`, `400`, `401`, `403` oder `404`. |
+| `DELETE /api/users/{id}` | Authentifiziert (`Admin` oder regulärer `User` für `sub == id`) | Soft Delete / Deaktivierung (`IsActive = false`, `DeactivatedAtUtc = UtcNow`, Antwort `204 No Content`). Deaktivierte Konten können sich nicht mehr anmelden und bereits ausgestellte JWTs werden bei Folgeaufrufen sofort abgelehnt (`401`). Reguläre Benutzer können sich selbst deaktivieren (`403` bei fremden IDs). Admins erhalten `409 Conflict` beim Versuch, sich selbst zu deaktivieren (Schutz vor Selbst-Aussperrung). |
 
 ### Passwortrichtlinie & Schutz vor SQL-Injection
 - Passwörter müssen **16–128 Zeichen** lang sein und mindestens einen Großbuchstaben, einen Kleinbuchstaben, eine Ziffer sowie ein Sonderzeichen (`[^a-zA-Z0-9]`) enthalten.
@@ -177,7 +177,7 @@ Basis-URL: `http://localhost:5080` · Fehlerformat: RFC 9457 `application/proble
 
 ## Ideen für zukünftige Erweiterungen
 
-- **Refresh-Tokens & sofortige Token-Revokation:** Kurzlebige Access-Tokens (5–10 Min.) kombiniert mit gehashten, rotierenden Refresh-Tokens sowie einer `SecurityStamp`-Prüfung, damit deaktivierte Konten sofort keinen API-Zugriff mehr haben.
+- **Refresh-Tokens & sitzungsbasierte Revokation:** Kurzlebige Access-Tokens (5–10 Min.) kombiniert mit gehashten, rotierenden Refresh-Tokens sowie einer `SecurityStamp`-Prüfung, damit auch Passwortwechsel oder „Überall abmelden“ aktive Sitzungen sofort beenden (deaktivierte Konten werden bereits sofort über `JwtBearerEvents.OnTokenValidated` gesperrt).
 - **Rate Limiting & Brute-Force-Schutz:** ASP.NET Core `RateLimiter`-Policies pro IP und Konto für `/api/auth/login` und `/api/users` sowie progressiver Login-Lockout.
 - **Audit-Trail:** Append-only-Tabelle `AuditEvents` zur revisionssicheren Protokollierung von Logins, Rollenänderungen, Kontoanlagen und Deaktivierungen (Akteur, Ziel-ID, Zeitstempel, Korrelations-ID).
 - **Produktions-Datenbank & Browser-Auth-Härtung:** Wechsel des EF-Providers auf PostgreSQL für Multi-Instanz-Betrieb, Verwaltung von Signaturschlüsseln in einem Secret Manager (Azure Key Vault / AWS Secrets Manager) inklusive Key-Rotation (`kid`) sowie BFF-Pattern mit `HttpOnly; Secure; SameSite=Strict`-Cookies statt `sessionStorage`.

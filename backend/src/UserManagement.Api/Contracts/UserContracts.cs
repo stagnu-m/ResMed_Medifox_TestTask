@@ -12,6 +12,7 @@ public sealed record CreateUserRequest(
     string FirstName,
     [Required, StringLength(100, MinimumLength = 1)]
     string LastName,
+    [EnumDataType(typeof(UserRole))]
     UserRole? Role = null) : IValidatableObject
 {
     public IEnumerable<ValidationResult> Validate(ValidationContext validationContext)
@@ -98,6 +99,7 @@ public sealed class UserQueryParameters
     [StringLength(100)]
     public string? Search { get; init; }
 
+    [EnumDataType(typeof(UserRole))]
     public UserRole? Role { get; init; }
 
     public bool? IsActive { get; init; }

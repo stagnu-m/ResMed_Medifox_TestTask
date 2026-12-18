@@ -258,6 +258,11 @@ public sealed class UserService(
             {
                 return ServiceResult<bool>.Fail(ServiceErrorKind.Validation, _messages.InvalidCurrentPassword);
             }
+
+            if (string.Equals(request.CurrentPassword, request.NewPassword, StringComparison.Ordinal))
+            {
+                return ServiceResult<bool>.Fail(ServiceErrorKind.Validation, _messages.NewPasswordMustDiffer);
+            }
         }
 
         user.PasswordHash = passwordHasher.HashPassword(user, request.NewPassword);

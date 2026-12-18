@@ -13,8 +13,8 @@ A clean, secure, testable User Management MVP built with **C# / ASP.NET Core 10*
 ├── README.md                  # Main documentation (English)
 ├── backend/                   # ASP.NET Core 10 API, EF Core SQLite migrations, xUnit tests, swagger.json
 ├── frontend/                  # Minimal Angular 22 standalone client + dev proxy
-├── devops/                    # Dockerfile, docker-compose.yml, ZIP packaging script
-└── readme/                    # Translated documentation (README.de.md) & implementation plan
+├── devops/                    # Dockerfiles (API + Angular/Nginx), docker-compose.yml, ZIP packaging script
+└── readme/                    # Translated documentation (README.de.md)
 ```
 
 ---
@@ -58,7 +58,7 @@ On startup in `Development` mode, the API automatically:
 dotnet test backend/UserManagement.sln
 ```
 
-Runs 31 automated unit and `WebApplicationFactory` integration tests covering password hashing, JWT claim hygiene, RBAC (`401`/`403`), anti-enumeration (`202`), SQL-injection-safe password handling, profile updates & password changes, pagination/filtering, soft delete, validation (`400` ProblemDetails), configurable API messages, opt-in SQL seed verification, and OpenAPI generation.
+Runs 34 automated unit and `WebApplicationFactory` integration tests covering password hashing, JWT claim hygiene, immediate JWT revocation on deactivation, RBAC (`401`/`403`), anti-enumeration (`202`), SQL-injection-safe password handling, strict enum validation, profile updates & password changes, pagination/filtering, soft delete, validation (`400` ProblemDetails), configurable API messages, opt-in SQL seed verification, and OpenAPI generation.
 
 ### 3. Run the Minimal Angular Frontend (Optional)
 
@@ -77,7 +77,7 @@ Open **`http://localhost:4200`**. The dev server uses [`frontend/proxy.conf.json
 docker compose -f devops/docker-compose.yml up --build
 ```
 
-Exposes the API and Swagger UI at **`http://localhost:5080/swagger`** with a persisted SQLite volume (`usermanagement_data`).
+Exposes both the **API & Swagger UI** at **`http://localhost:5080/swagger`** (with a persisted SQLite volume `usermanagement_data`) and the **Angular UI** (served via Nginx with `/api` proxying) at **`http://localhost:4200`**.
 
 ### 5. Seed 50 Dummy Users for Search & Pagination Testing (Optional)
 
@@ -127,8 +127,8 @@ Base URL: `http://localhost:5080` · Error format: RFC 9457 `application/problem
 | `GET /api/users/{id}` | Authenticated (`Admin` or `sub == id`) | Returns `200 OK` (`UserResponse`). Regular users requesting another existing ID **or** a random non-existent GUID receive `403 Forbidden` *before* querying the database (prevents IDOR and GUID enumeration). Admins receive `404 Not Found` for unknown IDs. |
 | `GET /api/users` | `Admin` only | Paginated user list (`page >= 1`, `1 <= pageSize <= 100`) with optional `search` (first name, last name, email), `role`, and `isActive` filters. Ordered deterministically by `CreatedAtUtc` descending. Returns `401` if anonymous, `403` if regular user, `400` if pagination bounds are violated. |
 | `PUT /api/users/{id}` | Authenticated (`Admin` or `sub == id`) | Updates `firstName` and `lastName` (narrow DTO prevents `role`/`isActive` over-posting). Returns `200 OK` (`UserResponse`), `400`, `401`, `403` (checked before DB lookup for non-admins), or `404`. |
-| `PUT /api/users/{id}/password` | Authenticated (`Admin` or `sub == id`) | Changes/sets a user's password (enforces 16–128 char complexity policy). Changing your own password requires verifying `currentPassword`; Admins may set a new password for another user without `currentPassword`. Returns `204 No Content`, `400`, `401`, `403`, or `404`. |
-| `DELETE /api/users/{id}` | Authenticated (`Admin` or regular `User` deleting `sub == id`) | Soft-deletes (deactivates) the user (`IsActive = false`, `DeactivatedAtUtc = UtcNow`, returns `204 No Content`). Deactivated users can no longer log in. Regular users can deactivate themselves (`403` for other IDs). Admins receive `409 Conflict` if attempting to deactivate themselves to prevent lockout. |
+| `PUT /api/users/{id}/password` | Authenticated (`Admin` or `sub == id`) | Changes/sets a user's password (enforces 16–128 char complexity policy). Changing your own password requires verifying `currentPassword` and choosing a different password; Admins may set a new password for another user without `currentPassword`. Returns `204 No Content`, `400`, `401`, `403`, or `404`. |
+| `DELETE /api/users/{id}` | Authenticated (`Admin` or regular `User` deleting `sub == id`) | Soft-deletes (deactivates) the user (`IsActive = false`, `DeactivatedAtUtc = UtcNow`, returns `204 No Content`). Deactivated users can no longer log in and any previously issued JWT is rejected immediately (`401`) on subsequent API calls. Regular users can deactivate themselves (`403` for other IDs). Admins receive `409 Conflict` if attempting to deactivate themselves to prevent lockout. |
 
 ### Password Policy & Input Safety
 - Passwords must be **16–128 characters** and include at least one uppercase letter, lowercase letter, digit, and special character (`[^a-zA-Z0-9]`).
@@ -177,7 +177,7 @@ Base URL: `http://localhost:5080` · Error format: RFC 9457 `application/problem
 
 ## Ideas for Future Extensions
 
-- **Refresh Tokens & Immediate Revocation:** Short-lived access tokens (5–10 min) paired with hashed rotating refresh tokens and a per-user security stamp / session version check so deactivated users lose API access immediately rather than waiting for token expiry.
+- **Refresh Tokens & Per-Session Revocation:** Short-lived access tokens (5–10 min) paired with hashed rotating refresh tokens and a per-user security stamp so password changes or explicit "log out everywhere" actions also revoke active sessions immediately (deactivated accounts are already revoked immediately via `JwtBearerEvents.OnTokenValidated`).
 - **Rate Limiting & Brute-Force Protection:** ASP.NET Core `RateLimiter` policies per IP and per account on `/api/auth/login` and `/api/users`, plus progressive lockout backoff.
 - **Audit Logging:** Append-only `AuditEvents` table recording logins, role assignments, creations, and account deactivations with actor ID, target ID, timestamp, and correlation ID.
 - **Production Database & Browser Auth Hardening:** Swap EF provider to PostgreSQL for multi-instance deployments, move JWT signing keys to a secret manager (Azure Key Vault / AWS Secrets Manager) with key rotation (`kid`), and use a Backend-for-Frontend (BFF) with `HttpOnly; Secure; SameSite=Strict` cookies instead of browser `sessionStorage`.

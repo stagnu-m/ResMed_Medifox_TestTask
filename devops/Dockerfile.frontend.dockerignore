@@ -1,0 +1,14 @@
+.git/
+backend/
+dist/
+readme/
+README.md
+.superpowers/
+.gemini/
+.impeccable/
+frontend/node_modules/
+frontend/dist/
+frontend/.angular/
+*.pdf
+*.zip
+.DS_Store
