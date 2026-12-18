@@ -1,0 +1,264 @@
+using System.IdentityModel.Tokens.Jwt;
+using System.Net;
+using System.Net.Http.Headers;
+using System.Net.Http.Json;
+using System.Text.Json;
+using System.Text.Json.Serialization;
+using UserManagement.Api.Contracts;
+using UserManagement.Api.Data;
+using UserManagement.Api.Domain;
+
+namespace UserManagement.Api.Tests.Integration;
+
+public sealed class UsersApiIntegrationTests
+{
+    private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web)
+    {
+        Converters = { new JsonStringEnumConverter() }
+    };
+
+    [Fact]
+    public async Task AdminLogin_AndListUsers_Returns200WithPaginationMetadata_AndNoEmailInJwt()
+    {
+        await using var factory = new ApiWebApplicationFactory();
+        using var client = factory.CreateClient();
+
+        var auth = await LoginAsync(client, DbInitializer.DemoAdminEmail, DbInitializer.DemoAdminPassword);
+        var jwt = new JwtSecurityTokenHandler().ReadJwtToken(auth.AccessToken);
+        Assert.DoesNotContain(jwt.Claims, c => c.Type == "email");
+        Assert.Equal(auth.User.Id.ToString(), jwt.Claims.Single(c => c.Type == "sub").Value);
+        Assert.Equal("Admin", jwt.Claims.Single(c => c.Type == "role").Value);
+
+        SetBearer(client, auth.AccessToken);
+        var response = await client.GetAsync("/api/users?page=1&pageSize=1");
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var page = await response.Content.ReadFromJsonAsync<PagedResponse<UserResponse>>(JsonOptions);
+        Assert.NotNull(page);
+        Assert.Equal(1, page.Page);
+        Assert.Equal(1, page.PageSize);
+        Assert.True(page.TotalCount >= 2);
+        Assert.True(page.TotalPages >= 2);
+        Assert.Single(page.Items);
+    }
+
+    [Fact]
+    public async Task AnonymousRegistration_ReturnsIdentical202ForNewAndDuplicateEmail_ThenAllowsLoginAndSelfGet()
+    {
+        await using var factory = new ApiWebApplicationFactory();
+        using var client = factory.CreateClient();
+
+        var payload = new CreateUserRequest("jane.doe@example.com", "Strong!Password2026#", "Jane", "Doe");
+        var firstRes = await client.PostAsJsonAsync("/api/users", payload);
+        var secondRes = await client.PostAsJsonAsync("/api/users", payload);
+
+        Assert.Equal(HttpStatusCode.Accepted, firstRes.StatusCode);
+        Assert.Equal(HttpStatusCode.Accepted, secondRes.StatusCode);
+
+        var firstBody = await firstRes.Content.ReadFromJsonAsync<CreateUserAcceptedResponse>(JsonOptions);
+        var secondBody = await secondRes.Content.ReadFromJsonAsync<CreateUserAcceptedResponse>(JsonOptions);
+        Assert.NotNull(firstBody);
+        Assert.Equal(firstBody.Message, secondBody!.Message);
+
+        var auth = await LoginAsync(client, "jane.doe@example.com", "Strong!Password2026#");
+        SetBearer(client, auth.AccessToken);
+
+        var selfRes = await client.GetAsync($"/api/users/{auth.User.Id}");
+        Assert.Equal(HttpStatusCode.OK, selfRes.StatusCode);
+        var rawJson = await selfRes.Content.ReadAsStringAsync();
+        Assert.DoesNotContain("passwordHash", rawJson, StringComparison.OrdinalIgnoreCase);
+
+        var profile = JsonSerializer.Deserialize<UserResponse>(rawJson, JsonOptions);
+        Assert.NotNull(profile);
+        Assert.Equal("jane.doe@example.com", profile.Email);
+        Assert.Equal(UserRole.User, profile.Role);
+    }
+
+    [Fact]
+    public async Task PasswordWithSqlInjectionPayload_RegistersAndLogsInSafely_LeavingUsersTableIntact()
+    {
+        await using var factory = new ApiWebApplicationFactory();
+        using var client = factory.CreateClient();
+
+        const string sqlInjectionPassword = "P@ssw0rd123456'; DROP TABLE Users;--";
+        var registerRes = await client.PostAsJsonAsync(
+            "/api/users",
+            new CreateUserRequest("sqli@example.com", sqlInjectionPassword, "Sql", "Safe"));
+
+        Assert.Equal(HttpStatusCode.Accepted, registerRes.StatusCode);
+
+        var auth = await LoginAsync(client, "sqli@example.com", sqlInjectionPassword);
+        Assert.Equal("sqli@example.com", auth.User.Email);
+
+        var adminAuth = await LoginAsync(client, DbInitializer.DemoAdminEmail, DbInitializer.DemoAdminPassword);
+        SetBearer(client, adminAuth.AccessToken);
+        var listRes = await client.GetAsync("/api/users?page=1&pageSize=10");
+        Assert.Equal(HttpStatusCode.OK, listRes.StatusCode);
+        var page = await listRes.Content.ReadFromJsonAsync<PagedResponse<UserResponse>>(JsonOptions);
+        Assert.NotNull(page);
+        Assert.True(page.TotalCount >= 3);
+    }
+
+    [Fact]
+    public async Task RegularUser_ForbiddenFromListingAllUsers_AndFromOtherOrNonExistentUserIds()
+    {
+        await using var factory = new ApiWebApplicationFactory();
+        using var client = factory.CreateClient();
+
+        var adminAuth = await LoginAsync(client, DbInitializer.DemoAdminEmail, DbInitializer.DemoAdminPassword);
+        var userAuth = await LoginAsync(client, DbInitializer.DemoUserEmail, DbInitializer.DemoUserPassword);
+        SetBearer(client, userAuth.AccessToken);
+
+        var listRes = await client.GetAsync("/api/users");
+        var otherRes = await client.GetAsync($"/api/users/{adminAuth.User.Id}");
+        var missingRes = await client.GetAsync($"/api/users/{Guid.NewGuid()}");
+        var selfRes = await client.GetAsync($"/api/users/{userAuth.User.Id}");
+
+        Assert.Equal(HttpStatusCode.Forbidden, listRes.StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, otherRes.StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, missingRes.StatusCode);
+        Assert.Equal(HttpStatusCode.OK, selfRes.StatusCode);
+    }
+
+    [Fact]
+    public async Task RegularUser_CanSelfDeactivate_CannotDeactivateOthers_AndCannotLoginAfterward()
+    {
+        await using var factory = new ApiWebApplicationFactory();
+        using var client = factory.CreateClient();
+
+        var adminAuth = await LoginAsync(client, DbInitializer.DemoAdminEmail, DbInitializer.DemoAdminPassword);
+        var userAuth = await LoginAsync(client, DbInitializer.DemoUserEmail, DbInitializer.DemoUserPassword);
+        SetBearer(client, userAuth.AccessToken);
+
+        var deleteAdmin = await client.DeleteAsync($"/api/users/{adminAuth.User.Id}");
+        var deleteRandom = await client.DeleteAsync($"/api/users/{Guid.NewGuid()}");
+        var deleteSelf = await client.DeleteAsync($"/api/users/{userAuth.User.Id}");
+
+        Assert.Equal(HttpStatusCode.Forbidden, deleteAdmin.StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, deleteRandom.StatusCode);
+        Assert.Equal(HttpStatusCode.NoContent, deleteSelf.StatusCode);
+
+        client.DefaultRequestHeaders.Authorization = null;
+        var relogin = await client.PostAsJsonAsync(
+            "/api/auth/login",
+            new LoginRequest(DbInitializer.DemoUserEmail, DbInitializer.DemoUserPassword));
+        Assert.Equal(HttpStatusCode.Unauthorized, relogin.StatusCode);
+    }
+
+    [Fact]
+    public async Task Admin_CanCreateAdmin_Gets409OnDuplicateAndSelfDelete_And404OnMissingId()
+    {
+        await using var factory = new ApiWebApplicationFactory();
+        using var client = factory.CreateClient();
+
+        var adminAuth = await LoginAsync(client, DbInitializer.DemoAdminEmail, DbInitializer.DemoAdminPassword);
+        SetBearer(client, adminAuth.AccessToken);
+
+        var createPayload = new CreateUserRequest("second.admin@example.com", "Admin!Second2026#", "Second", "Admin", UserRole.Admin);
+        var created = await client.PostAsJsonAsync("/api/users", createPayload);
+        var duplicate = await client.PostAsJsonAsync("/api/users", createPayload);
+        var selfDelete = await client.DeleteAsync($"/api/users/{adminAuth.User.Id}");
+        var missing = await client.GetAsync($"/api/users/{Guid.NewGuid()}");
+
+        Assert.Equal(HttpStatusCode.Created, created.StatusCode);
+        Assert.NotNull(created.Headers.Location);
+        Assert.Equal(HttpStatusCode.Conflict, duplicate.StatusCode);
+        Assert.Equal("application/problem+json", duplicate.Content.Headers.ContentType?.MediaType);
+        Assert.Equal(HttpStatusCode.Conflict, selfDelete.StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, missing.StatusCode);
+    }
+
+    [Fact]
+    public async Task PrivilegeEscalation_AndUnauthenticatedCalls_Return403And401()
+    {
+        await using var factory = new ApiWebApplicationFactory();
+        using var client = factory.CreateClient();
+
+        var unauthList = await client.GetAsync("/api/users");
+        var unauthGet = await client.GetAsync($"/api/users/{Guid.NewGuid()}");
+        var unauthDelete = await client.DeleteAsync($"/api/users/{Guid.NewGuid()}");
+        var anonAdmin = await client.PostAsJsonAsync(
+            "/api/users",
+            new CreateUserRequest("evil@example.com", "Strong!Password2026#", "Evil", "Admin", UserRole.Admin));
+
+        var userAuth = await LoginAsync(client, DbInitializer.DemoUserEmail, DbInitializer.DemoUserPassword);
+        SetBearer(client, userAuth.AccessToken);
+        var regularUserCreate = await client.PostAsJsonAsync(
+            "/api/users",
+            new CreateUserRequest("other@example.com", "Strong!Password2026#", "Other", "User", UserRole.User));
+
+        Assert.Equal(HttpStatusCode.Unauthorized, unauthList.StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, unauthGet.StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, unauthDelete.StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, anonAdmin.StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, regularUserCreate.StatusCode);
+    }
+
+    [Fact]
+    public async Task InvalidPayloads_AndUnboundedPagination_Return400ValidationProblemDetails()
+    {
+        await using var factory = new ApiWebApplicationFactory();
+        using var client = factory.CreateClient();
+
+        var shortPass = await client.PostAsJsonAsync(
+            "/api/users",
+            new CreateUserRequest("short@example.com", "Short1!", "Short", "Pass"));
+        var noSpecial = await client.PostAsJsonAsync(
+            "/api/users",
+            new CreateUserRequest("nospecial@example.com", "NoSpecialChar1234", "No", "Special"));
+        var badEmail = await client.PostAsJsonAsync(
+            "/api/users",
+            new CreateUserRequest("not-an-email", "Strong!Password2026#", "Bad", "Email"));
+
+        var adminAuth = await LoginAsync(client, DbInitializer.DemoAdminEmail, DbInitializer.DemoAdminPassword);
+        SetBearer(client, adminAuth.AccessToken);
+        var badPagination = await client.GetAsync("/api/users?page=0&pageSize=101");
+
+        Assert.Equal(HttpStatusCode.BadRequest, shortPass.StatusCode);
+        Assert.Equal("application/problem+json", shortPass.Content.Headers.ContentType?.MediaType);
+        Assert.Equal(HttpStatusCode.BadRequest, noSpecial.StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, badEmail.StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, badPagination.StatusCode);
+        Assert.Equal("application/problem+json", badPagination.Content.Headers.ContentType?.MediaType);
+    }
+
+    [Fact]
+    public async Task OpenApiDocument_Returns200_WithBearerSecuritySchemeAndEndpoints()
+    {
+        await using var factory = new ApiWebApplicationFactory();
+        using var client = factory.CreateClient();
+
+        var response = await client.GetAsync("/swagger/v1/swagger.json");
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+
+        var json = await response.Content.ReadAsStringAsync();
+        using var doc = JsonDocument.Parse(json);
+        var root = doc.RootElement;
+
+        Assert.True(root.TryGetProperty("paths", out var paths));
+        Assert.True(paths.TryGetProperty("/api/auth/login", out _));
+        Assert.True(paths.TryGetProperty("/api/users", out _));
+        Assert.True(paths.TryGetProperty("/api/users/{id}", out _));
+
+        Assert.True(root.TryGetProperty("components", out var components));
+        Assert.True(components.TryGetProperty("securitySchemes", out var schemes));
+        Assert.True(schemes.TryGetProperty("Bearer", out _));
+        Assert.True(components.TryGetProperty("schemas", out var schemas));
+        Assert.True(schemas.TryGetProperty("UserRole", out var userRoleSchema));
+        var enumValues = userRoleSchema.GetProperty("enum").EnumerateArray().Select(e => e.GetString()).ToArray();
+        Assert.Contains("User", enumValues);
+        Assert.Contains("Admin", enumValues);
+    }
+
+    private static async Task<AuthResponse> LoginAsync(HttpClient client, string email, string password)
+    {
+        var response = await client.PostAsJsonAsync("/api/auth/login", new LoginRequest(email, password));
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var auth = await response.Content.ReadFromJsonAsync<AuthResponse>(JsonOptions);
+        Assert.NotNull(auth);
+        return auth;
+    }
+
+    private static void SetBearer(HttpClient client, string token) =>
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token);
+}

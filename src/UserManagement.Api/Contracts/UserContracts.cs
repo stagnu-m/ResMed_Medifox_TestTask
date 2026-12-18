@@ -4,13 +4,13 @@ using UserManagement.Api.Domain;
 namespace UserManagement.Api.Contracts;
 
 public sealed record CreateUserRequest(
-    [property: Required, EmailAddress, StringLength(320)]
+    [Required, EmailAddress, StringLength(320)]
     string Email,
-    [property: Required, StringLength(128, MinimumLength = 16)]
+    [Required, StringLength(128, MinimumLength = 16)]
     string Password,
-    [property: Required, StringLength(100, MinimumLength = 1)]
+    [Required, StringLength(100, MinimumLength = 1)]
     string FirstName,
-    [property: Required, StringLength(100, MinimumLength = 1)]
+    [Required, StringLength(100, MinimumLength = 1)]
     string LastName,
     UserRole? Role = null) : IValidatableObject
 {
