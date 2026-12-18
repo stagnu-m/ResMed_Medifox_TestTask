@@ -58,7 +58,7 @@ Beim Start im `Development`-Modus führt die API automatisch folgende Schritte a
 dotnet test backend/UserManagement.sln
 ```
 
-Führt 24 automatisierte Unit- und `WebApplicationFactory`-Integrationstests aus (Passwort-Hashing, JWT-Claim-Hygiene, RBAC `401`/`403`, Schutz gegen E-Mail-Enumeration `202`, SQL-Injection-Sicherheit bei Sonderzeichen im Passwort, Paginierung/Filterung, Soft Delete, Validierung mit RFC-9457-`ProblemDetails` und OpenAPI-Generierung).
+Führt 27 automatisierte Unit- und `WebApplicationFactory`-Integrationstests aus (Passwort-Hashing, JWT-Claim-Hygiene, RBAC `401`/`403`, Schutz gegen E-Mail-Enumeration `202`, SQL-Injection-Sicherheit bei Sonderzeichen im Passwort, Paginierung/Filterung, Soft Delete, Validierung mit RFC-9457-`ProblemDetails`, konfigurierbare API-Meldungen, Verifizierung des optionalen SQL-Seeds und OpenAPI-Generierung).
 
 ### 3. Minimales Angular-Frontend starten (optional)
 
@@ -79,7 +79,34 @@ docker compose -f devops/docker-compose.yml up --build
 
 Stellt API und Swagger UI unter **`http://localhost:5080/swagger`** mit persistentem SQLite-Volume (`usermanagement_data`) bereit.
 
-### 5. Sauberes Abgabe-ZIP erstellen
+### 5. 50 Dummy-Benutzer für Suche & Paginierung einspielen (optional)
+
+Eine optionale SQL-Migration ([`backend/migrations/002_SeedDummyUsers.sql`](../backend/migrations/002_SeedDummyUsers.sql)) legt **50 realistische Dummy-Benutzer** an (`*@demo.medifox.local` – 5 `Admin` / 45 `User`, 40 aktiv / 10 deaktiviert, gemeinsames Testpasswort **`Dummy!Medifox2026#`**), ohne automatisierte Tests oder Produktionsdatenbanken zu beeinflussen.
+
+1. **API einmalig starten** (damit `InitialCreate` die SQLite-Datenbank und die 2 Demo-Konten anlegt):
+   ```bash
+   dotnet run --project backend/src/UserManagement.Api
+   ```
+2. **50-Benutzer-Seed-Skript anwenden** (idempotent – mehrfach ausführbar):
+   ```bash
+   sqlite3 backend/src/UserManagement.Api/App_Data/usermanagement.db < backend/migrations/002_SeedDummyUsers.sql
+   ```
+3. **Anzahl prüfen** (`52` Benutzer insgesamt = 2 Demo + 50 Dummy):
+   ```bash
+   sqlite3 backend/src/UserManagement.Api/App_Data/usermanagement.db \
+     "SELECT Role, IsActive, COUNT(*) FROM Users GROUP BY Role, IsActive;"
+   ```
+4. **Paginierung, Suche & Filter testen** in Angular (`http://localhost:4200`) oder Swagger (`http://localhost:5080/swagger`):
+   - `GET /api/users?page=1&pageSize=10` → 6 Seiten (`totalCount: 52`)
+   - `GET /api/users?search=mueller` → Treffer über Vorname, Nachname und E-Mail
+   - `GET /api/users?role=Admin&isActive=true` → nur aktive Admins
+   - `GET /api/users?isActive=false` → 10 deaktivierte Dummy-Konten
+5. **Bei Bedarf sauber zurückrollen** (entfernt ausschließlich `@demo.medifox.local`-Konten):
+   ```bash
+   sqlite3 backend/src/UserManagement.Api/App_Data/usermanagement.db < backend/migrations/002_SeedDummyUsers.down.sql
+   ```
+
+### 6. Sauberes Abgabe-ZIP erstellen
 
 ```bash
 ./devops/package-zip.sh

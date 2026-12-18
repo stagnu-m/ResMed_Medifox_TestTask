@@ -1,3 +1,4 @@
+using Microsoft.AspNetCore.Identity;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using UserManagement.Api.Data;
@@ -83,5 +84,65 @@ public sealed class AppDbContextTests
 
         db.Users.Add(second);
         await Assert.ThrowsAsync<DbUpdateException>(() => db.SaveChangesAsync());
+    }
+
+    [Fact]
+    public async Task SeedDummyUsersSqlScript_IsIdempotent_HasValidPasswordHash_AndRollsBackCleanly()
+    {
+        var migrationsDir = FindMigrationsDirectory();
+        var upSql = await File.ReadAllTextAsync(Path.Combine(migrationsDir, "002_SeedDummyUsers.sql"));
+        var downSql = await File.ReadAllTextAsync(Path.Combine(migrationsDir, "002_SeedDummyUsers.down.sql"));
+
+        await using var connection = new SqliteConnection("Data Source=:memory:");
+        await connection.OpenAsync();
+
+        var options = new DbContextOptionsBuilder<AppDbContext>()
+            .UseSqlite(connection)
+            .Options;
+
+        await using var db = new AppDbContext(options);
+        await db.Database.MigrateAsync();
+
+        // Execute twice to verify idempotency (INSERT OR IGNORE).
+        await db.Database.ExecuteSqlRawAsync(upSql);
+        await db.Database.ExecuteSqlRawAsync(upSql);
+
+        var users = await db.Users
+            .AsNoTracking()
+            .OrderByDescending(u => u.CreatedAtUtc)
+            .ToListAsync();
+
+        Assert.Equal(50, users.Count);
+        Assert.Equal(5, users.Count(u => u.Role == UserRole.Admin));
+        Assert.Equal(45, users.Count(u => u.Role == UserRole.User));
+        Assert.Equal(40, users.Count(u => u.IsActive));
+        Assert.Equal(10, users.Count(u => !u.IsActive && u.DeactivatedAtUtc.HasValue));
+        Assert.Equal("greta.schulz@demo.medifox.local", users[0].Email);
+        Assert.Equal("anna.mueller@demo.medifox.local", users[^1].Email);
+
+        var hasher = new PasswordHasher<User>();
+        var activeSample = users.First(u => u.IsActive);
+        Assert.Equal(
+            PasswordVerificationResult.Success,
+            hasher.VerifyHashedPassword(activeSample, activeSample.PasswordHash, "Dummy!Medifox2026#"));
+
+        await db.Database.ExecuteSqlRawAsync(downSql);
+        Assert.Equal(0, await db.Users.CountAsync());
+    }
+
+    private static string FindMigrationsDirectory()
+    {
+        var dir = new DirectoryInfo(AppContext.BaseDirectory);
+        while (dir is not null)
+        {
+            var candidate = Path.Combine(dir.FullName, "migrations");
+            if (File.Exists(Path.Combine(candidate, "002_SeedDummyUsers.sql")))
+            {
+                return candidate;
+            }
+            dir = dir.Parent;
+        }
+
+        throw new DirectoryNotFoundException("Could not locate backend/migrations directory.");
     }
 }
