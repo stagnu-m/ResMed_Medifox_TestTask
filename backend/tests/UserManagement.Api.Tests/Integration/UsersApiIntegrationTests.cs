@@ -4,7 +4,6 @@ using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text;
 using System.Text.Json;
-using System.Text.Json.Serialization;
 using UserManagement.Api.Contracts;
 using UserManagement.Api.Data;
 using UserManagement.Api.Domain;
@@ -13,10 +12,7 @@ namespace UserManagement.Api.Tests.Integration;
 
 public sealed class UsersApiIntegrationTests
 {
-    private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web)
-    {
-        Converters = { new JsonStringEnumConverter() }
-    };
+    private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
 
     [Fact]
     public async Task AdminLogin_AndListUsers_Returns200WithPaginationMetadata_AndNoEmailInJwt()
