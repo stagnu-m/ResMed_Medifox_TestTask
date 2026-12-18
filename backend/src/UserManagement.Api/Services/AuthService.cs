@@ -1,5 +1,6 @@
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Options;
 using UserManagement.Api.Common;
 using UserManagement.Api.Contracts;
 using UserManagement.Api.Data;
@@ -10,22 +11,10 @@ namespace UserManagement.Api.Services;
 public sealed class AuthService(
     AppDbContext db,
     IPasswordHasher<User> passwordHasher,
-    IJwtTokenService jwtTokenService) : IAuthService
+    IJwtTokenService jwtTokenService,
+    IOptions<ApiMessageOptions> messageOptions) : IAuthService
 {
-    private const string InvalidCredentialsMessage = "Invalid email or password.";
-
-    private static readonly User DummyUser = new()
-    {
-        Id = Guid.Empty,
-        Email = "dummy@invalid.local",
-        FirstName = "Dummy",
-        LastName = "User",
-        PasswordHash = string.Empty,
-        CreatedAtUtc = DateTimeOffset.UnixEpoch
-    };
-
-    private static readonly string DummyHash =
-        new PasswordHasher<User>().HashPassword(DummyUser, "Dummy!TimingGuard2026#");
+    private readonly ApiMessageOptions _messages = messageOptions.Value;
 
     public async Task<ServiceResult<AuthResponse>> LoginAsync(LoginRequest request, CancellationToken ct = default)
     {
@@ -34,15 +23,14 @@ public sealed class AuthService(
 
         if (user is null || !user.IsActive)
         {
-            // Equalize timing across unknown emails and deactivated accounts.
-            passwordHasher.VerifyHashedPassword(DummyUser, DummyHash, request.Password);
-            return ServiceResult<AuthResponse>.Fail(ServiceErrorKind.Unauthorized, InvalidCredentialsMessage);
+            PasswordTimingGuard.SimulateVerify(passwordHasher, request.Password);
+            return ServiceResult<AuthResponse>.Fail(ServiceErrorKind.Unauthorized, _messages.InvalidCredentials);
         }
 
         var verification = passwordHasher.VerifyHashedPassword(user, user.PasswordHash, request.Password);
         if (verification == PasswordVerificationResult.Failed)
         {
-            return ServiceResult<AuthResponse>.Fail(ServiceErrorKind.Unauthorized, InvalidCredentialsMessage);
+            return ServiceResult<AuthResponse>.Fail(ServiceErrorKind.Unauthorized, _messages.InvalidCredentials);
         }
 
         if (verification == PasswordVerificationResult.SuccessRehashNeeded)

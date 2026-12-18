@@ -1,5 +1,6 @@
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Options;
 using UserManagement.Api.Common;
 using UserManagement.Api.Contracts;
 using UserManagement.Api.Data;
@@ -9,20 +10,10 @@ namespace UserManagement.Api.Services;
 
 public sealed class UserService(
     AppDbContext db,
-    IPasswordHasher<User> passwordHasher) : IUserService
+    IPasswordHasher<User> passwordHasher,
+    IOptions<ApiMessageOptions> messageOptions) : IUserService
 {
-    public const string AnonymousAcceptedMessage =
-        "If the provided email is eligible, the account has been registered.";
-
-    private static readonly User DummyUser = new()
-    {
-        Id = Guid.Empty,
-        Email = "dummy@invalid.local",
-        FirstName = "Dummy",
-        LastName = "User",
-        PasswordHash = string.Empty,
-        CreatedAtUtc = DateTimeOffset.UnixEpoch
-    };
+    private readonly ApiMessageOptions _messages = messageOptions.Value;
 
     public async Task<ServiceResult<CreateUserOutcome>> CreateAsync(
         CreateUserRequest request,
@@ -35,14 +26,14 @@ public sealed class UserService(
         {
             return ServiceResult<CreateUserOutcome>.Fail(
                 ServiceErrorKind.Forbidden,
-                "Regular users cannot create new user accounts.");
+                _messages.RegularUsersCannotCreateAccounts);
         }
 
         if (!caller.IsAuthenticated && requestedRole == UserRole.Admin)
         {
             return ServiceResult<CreateUserOutcome>.Fail(
                 ServiceErrorKind.Forbidden,
-                "Only administrators can assign the Admin role.");
+                _messages.OnlyAdminsCanAssignAdminRole);
         }
 
         var normalizedEmail = request.Email.Trim().ToLowerInvariant();
@@ -53,13 +44,12 @@ public sealed class UserService(
             {
                 return ServiceResult<CreateUserOutcome>.Fail(
                     ServiceErrorKind.Conflict,
-                    "A user with this email address already exists.");
+                    _messages.EmailAlreadyExists);
             }
 
-            // Equalize timing and avoid leaking account existence to anonymous callers.
-            passwordHasher.HashPassword(DummyUser, request.Password);
+            PasswordTimingGuard.SimulateHash(passwordHasher, request.Password);
             return ServiceResult<CreateUserOutcome>.Success(
-                new CreateUserOutcome(true, null, AnonymousAcceptedMessage));
+                new CreateUserOutcome(true, null, _messages.AnonymousRegistrationAccepted));
         }
 
         var user = new User
@@ -86,18 +76,18 @@ public sealed class UserService(
             {
                 return ServiceResult<CreateUserOutcome>.Fail(
                     ServiceErrorKind.Conflict,
-                    "A user with this email address already exists.");
+                    _messages.EmailAlreadyExists);
             }
 
             return ServiceResult<CreateUserOutcome>.Success(
-                new CreateUserOutcome(true, null, AnonymousAcceptedMessage));
+                new CreateUserOutcome(true, null, _messages.AnonymousRegistrationAccepted));
         }
 
         return caller.IsAdmin
             ? ServiceResult<CreateUserOutcome>.Success(
                 new CreateUserOutcome(false, UserResponse.FromEntity(user), null))
             : ServiceResult<CreateUserOutcome>.Success(
-                new CreateUserOutcome(true, null, AnonymousAcceptedMessage));
+                new CreateUserOutcome(true, null, _messages.AnonymousRegistrationAccepted));
     }
 
     public async Task<ServiceResult<UserResponse>> GetByIdAsync(
@@ -107,7 +97,7 @@ public sealed class UserService(
     {
         if (!caller.IsAuthenticated)
         {
-            return ServiceResult<UserResponse>.Fail(ServiceErrorKind.Unauthorized, "Authentication is required.");
+            return ServiceResult<UserResponse>.Fail(ServiceErrorKind.Unauthorized, _messages.AuthenticationRequired);
         }
 
         // Enforce self-only RBAC before touching the database to prevent GUID enumeration.
@@ -115,7 +105,7 @@ public sealed class UserService(
         {
             return ServiceResult<UserResponse>.Fail(
                 ServiceErrorKind.Forbidden,
-                "You are not authorized to view this user.");
+                _messages.ForbiddenViewUser);
         }
 
         var user = await db.Users
@@ -133,7 +123,7 @@ public sealed class UserService(
             .SingleOrDefaultAsync(ct);
 
         return user is null
-            ? ServiceResult<UserResponse>.Fail(ServiceErrorKind.NotFound, "User not found.")
+            ? ServiceResult<UserResponse>.Fail(ServiceErrorKind.NotFound, _messages.UserNotFound)
             : ServiceResult<UserResponse>.Success(user);
     }
 
@@ -146,14 +136,14 @@ public sealed class UserService(
         {
             return ServiceResult<PagedResponse<UserResponse>>.Fail(
                 ServiceErrorKind.Unauthorized,
-                "Authentication is required.");
+                _messages.AuthenticationRequired);
         }
 
         if (!caller.IsAdmin)
         {
             return ServiceResult<PagedResponse<UserResponse>>.Fail(
                 ServiceErrorKind.Forbidden,
-                "Administrator privileges are required to list users.");
+                _messages.AdminRequiredToListUsers);
         }
 
         var usersQuery = db.Users.AsNoTracking().AsQueryable();
@@ -209,7 +199,7 @@ public sealed class UserService(
     {
         if (!caller.IsAuthenticated)
         {
-            return ServiceResult<bool>.Fail(ServiceErrorKind.Unauthorized, "Authentication is required.");
+            return ServiceResult<bool>.Fail(ServiceErrorKind.Unauthorized, _messages.AuthenticationRequired);
         }
 
         // Enforce self-or-Admin RBAC before touching the database to prevent GUID enumeration.
@@ -217,20 +207,20 @@ public sealed class UserService(
         {
             return ServiceResult<bool>.Fail(
                 ServiceErrorKind.Forbidden,
-                "You are not authorized to deactivate this user.");
+                _messages.ForbiddenDeactivateUser);
         }
 
         if (caller.IsAdmin && caller.UserId == id)
         {
             return ServiceResult<bool>.Fail(
                 ServiceErrorKind.Conflict,
-                "Administrators cannot deactivate their own account.");
+                _messages.AdminCannotDeactivateSelf);
         }
 
         var user = await db.Users.SingleOrDefaultAsync(u => u.Id == id, ct);
         if (user is null)
         {
-            return ServiceResult<bool>.Fail(ServiceErrorKind.NotFound, "User not found.");
+            return ServiceResult<bool>.Fail(ServiceErrorKind.NotFound, _messages.UserNotFound);
         }
 
         if (user.IsActive)

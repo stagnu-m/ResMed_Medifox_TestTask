@@ -24,6 +24,9 @@ builder.Services.AddDbContext<AppDbContext>((sp, options) =>
     options.UseSqlite(connectionString);
 });
 
+builder.Services.Configure<ApiMessageOptions>(
+    builder.Configuration.GetSection(ApiMessageOptions.SectionName));
+
 builder.Services.AddOptions<JwtOptions>()
     .Bind(builder.Configuration.GetSection(JwtOptions.SectionName))
     .ValidateDataAnnotations()

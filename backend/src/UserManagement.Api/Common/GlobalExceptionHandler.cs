@@ -1,11 +1,13 @@
 using Microsoft.AspNetCore.Diagnostics;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.Extensions.Options;
 
 namespace UserManagement.Api.Common;
 
 public sealed class GlobalExceptionHandler(
     ILogger<GlobalExceptionHandler> logger,
-    IHostEnvironment environment) : IExceptionHandler
+    IHostEnvironment environment,
+    IOptions<ApiMessageOptions> messageOptions) : IExceptionHandler
 {
     public async ValueTask<bool> TryHandleAsync(
         HttpContext httpContext,
@@ -19,7 +21,7 @@ public sealed class GlobalExceptionHandler(
         var problem = new ProblemDetails
         {
             Status = StatusCodes.Status500InternalServerError,
-            Title = "An unexpected error occurred.",
+            Title = messageOptions.Value.UnexpectedError,
             Detail = environment.IsDevelopment() ? exception.Message : null,
             Instance = httpContext.Request.Path
         };

@@ -38,7 +38,7 @@ public sealed class AuthServiceTests : IAsyncLifetime
             ExpirationMinutes = 60
         }));
 
-        _authService = new AuthService(_db, _passwordHasher, jwtService);
+        _authService = new AuthService(_db, _passwordHasher, jwtService, Options.Create(new ApiMessageOptions()));
     }
 
     public async Task DisposeAsync()
@@ -102,6 +102,28 @@ public sealed class AuthServiceTests : IAsyncLifetime
         Assert.NotEqual(hash1, hash2);
         Assert.Equal(PasswordVerificationResult.Success, _passwordHasher.VerifyHashedPassword(user, hash1, "P@ssw0rd!Medifox26"));
         Assert.Equal(PasswordVerificationResult.Failed, _passwordHasher.VerifyHashedPassword(user, hash1, "Wrong!Passw0rd2026"));
+    }
+
+    [Fact]
+    public async Task LoginAsync_UsesConfiguredInvalidCredentialsMessageFromOptions()
+    {
+        var jwtService = new JwtTokenService(Options.Create(new JwtOptions
+        {
+            Issuer = "UserManagement.Api",
+            Audience = "UserManagement.Client",
+            SigningKey = "super-secret-signing-key-at-least-32-bytes-long!",
+            ExpirationMinutes = 60
+        }));
+        var customMessages = Options.Create(new ApiMessageOptions
+        {
+            InvalidCredentials = "Custom login failure message."
+        });
+
+        var service = new AuthService(_db, _passwordHasher, jwtService, customMessages);
+        var result = await service.LoginAsync(new LoginRequest("nobody@example.com", "Wrong!Password2026#"));
+
+        Assert.Equal(ServiceErrorKind.Unauthorized, result.ErrorKind);
+        Assert.Equal("Custom login failure message.", result.ErrorMessage);
     }
 
     private User CreateUser(string email, string password, UserRole role, bool isActive = true)

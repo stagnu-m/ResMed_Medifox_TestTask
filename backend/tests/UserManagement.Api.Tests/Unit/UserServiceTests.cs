@@ -1,6 +1,7 @@
 using Microsoft.AspNetCore.Identity;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Options;
 using UserManagement.Api.Common;
 using UserManagement.Api.Contracts;
 using UserManagement.Api.Data;
@@ -29,7 +30,7 @@ public sealed class UserServiceTests : IAsyncLifetime
         await _db.Database.MigrateAsync();
 
         _passwordHasher = new PasswordHasher<User>();
-        _userService = new UserService(_db, _passwordHasher);
+        _userService = new UserService(_db, _passwordHasher, Options.Create(new ApiMessageOptions()));
     }
 
     public async Task DisposeAsync()
@@ -225,6 +226,29 @@ public sealed class UserServiceTests : IAsyncLifetime
         Assert.Equal(
             PasswordVerificationResult.Success,
             _passwordHasher.VerifyHashedPassword(regular, regular.PasswordHash, DbInitializer.DemoUserPassword));
+    }
+
+    [Fact]
+    public async Task CreateAsync_UsesConfiguredMessagesFromOptions()
+    {
+        var customMessages = Options.Create(new ApiMessageOptions
+        {
+            AnonymousRegistrationAccepted = "Custom accepted notice.",
+            EmailAlreadyExists = "Custom duplicate conflict."
+        });
+
+        var service = new UserService(_db, _passwordHasher, customMessages);
+        var anon = await service.CreateAsync(
+            new CreateUserRequest("custom@example.com", "Strong!Password2026#", "Custom", "User"),
+            CallerContext.Anonymous);
+        var adminDup = await service.CreateAsync(
+            new CreateUserRequest("custom@example.com", "Strong!Password2026#", "Custom", "Dup"),
+            new CallerContext(Guid.NewGuid(), UserRole.Admin));
+
+        Assert.True(anon.IsSuccess);
+        Assert.Equal("Custom accepted notice.", anon.Value!.AcceptedMessage);
+        Assert.Equal(ServiceErrorKind.Conflict, adminDup.ErrorKind);
+        Assert.Equal("Custom duplicate conflict.", adminDup.ErrorMessage);
     }
 
     private User SeedUser(
