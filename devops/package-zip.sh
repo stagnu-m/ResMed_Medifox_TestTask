@@ -26,6 +26,8 @@ zip -r "${ZIP_PATH}" \
   -x "frontend/dist/*" \
   -x "frontend/.angular/*" \
   -x "*.DS_Store" \
-  -x "*/.nuget/*"
+  -x "*/.nuget/*" \
+  -x "*/.idea/*" \
+  -x "*.user"
 
 echo "Created clean submission archive: ${ZIP_PATH}"
