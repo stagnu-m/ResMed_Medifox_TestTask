@@ -1,0 +1,37 @@
+# Build & IDE artifacts
+bin/
+obj/
+out/
+.vs/
+.idea/
+*.user
+*.suo
+*.sln.docstates
+.DS_Store
+
+# Local databases & runtime data
+App_Data/
+*.db
+*.db-shm
+*.db-wal
+*.sqlite
+*.sqlite3
+
+# Local secrets & overrides
+.env
+.env.*
+appsettings.Local.json
+
+# Angular / Node
+client/node_modules/
+client/dist/
+client/.angular/
+client/coverage/
+npm-debug.log*
+
+# Packaging & local agent metadata
+dist/
+*.zip
+.superpowers/
+.gemini/
+.impeccable/
