@@ -1,8 +1,21 @@
-🌐 **English** | [Deutsch](README.de.md)
+🌐 **English** | [Deutsch](readme/README.de.md)
 
 # User Management API (ASP.NET Core 10 + Angular 22)
 
 A clean, secure, testable User Management MVP built with **C# / ASP.NET Core 10**, **EF Core 10 (SQLite)**, **JWT Bearer authentication**, **Swagger / OpenAPI**, and a minimal **Angular 22** standalone frontend.
+
+---
+
+## Repository Structure
+
+```text
+.
+├── README.md                  # Main documentation (English)
+├── backend/                   # ASP.NET Core 10 API, EF Core SQLite migrations, xUnit tests, swagger.json
+├── frontend/                  # Minimal Angular 22 standalone client + dev proxy
+├── devops/                    # Dockerfile, docker-compose.yml, ZIP packaging script
+└── readme/                    # Translated documentation (README.de.md) & implementation plan
+```
 
 ---
 
@@ -16,7 +29,7 @@ A clean, secure, testable User Management MVP built with **C# / ASP.NET Core 10*
 ### 1. Run the Backend API (Zero External Setup)
 
 ```bash
-dotnet run --project src/UserManagement.Api
+dotnet run --project backend/src/UserManagement.Api
 ```
 
 On startup in `Development` mode, the API automatically:
@@ -24,7 +37,7 @@ On startup in `Development` mode, the API automatically:
 2. Idempotently seeds two demo accounts so you can test immediately.
 3. Serves the API and Swagger UI on **`http://localhost:5080`**:
    - **Swagger UI:** `http://localhost:5080/swagger`
-   - **OpenAPI JSON:** `http://localhost:5080/swagger/v1/swagger.json` (also committed statically as [`swagger.json`](swagger.json))
+   - **OpenAPI JSON:** `http://localhost:5080/swagger/v1/swagger.json` (also committed statically as [`backend/swagger.json`](backend/swagger.json))
    - **Health Check:** `http://localhost:5080/health`
 
 #### Seeded Demo Accounts (`Development`)
@@ -42,7 +55,7 @@ On startup in `Development` mode, the API automatically:
 ### 2. Run the Automated Tests
 
 ```bash
-dotnet test
+dotnet test backend/UserManagement.sln
 ```
 
 Runs 24 automated unit and `WebApplicationFactory` integration tests covering password hashing, JWT claim hygiene, RBAC (`401`/`403`), anti-enumeration (`202`), SQL-injection-safe password handling, pagination/filtering, soft delete, validation (`400` ProblemDetails), and OpenAPI generation.
@@ -52,16 +65,16 @@ Runs 24 automated unit and `WebApplicationFactory` integration tests covering pa
 In a second terminal (while the API is running on port `5080`):
 
 ```bash
-npm --prefix client install
-npm --prefix client start
+npm --prefix frontend install
+npm --prefix frontend start
 ```
 
-Open **`http://localhost:4200`**. The dev server uses [`client/proxy.conf.json`](client/proxy.conf.json) to proxy `/api/*` directly to `http://localhost:5080` (no CORS friction; `Development` CORS for `http://localhost:4200` is also enabled as a fallback).
+Open **`http://localhost:4200`**. The dev server uses [`frontend/proxy.conf.json`](frontend/proxy.conf.json) to proxy `/api/*` directly to `http://localhost:5080` (no CORS friction; `Development` CORS for `http://localhost:4200` is also enabled as a fallback).
 
 ### 4. Run via Docker Compose (Optional)
 
 ```bash
-docker compose up --build
+docker compose -f devops/docker-compose.yml up --build
 ```
 
 Exposes the API and Swagger UI at **`http://localhost:5080/swagger`** with a persisted SQLite volume (`usermanagement_data`).
@@ -69,7 +82,7 @@ Exposes the API and Swagger UI at **`http://localhost:5080/swagger`** with a per
 ### 5. Build a Clean Submission ZIP
 
 ```bash
-./scripts/package-zip.sh
+./devops/package-zip.sh
 ```
 
 Generates `dist/UserManagement-Submission.zip` excluding `bin/`, `obj/`, `node_modules/`, `dist/`, `.git/`, and local `.db` files.
@@ -101,12 +114,12 @@ Base URL: `http://localhost:5080` · Error format: RFC 9457 `application/problem
 
 ## Architectural Decisions & Trade-offs
 
-1. **Feature-Organized 2-Project Solution (`src/UserManagement.Api` + `tests/UserManagement.Api.Tests`)**
+1. **Feature-Organized 2-Project Solution (`backend/src/UserManagement.Api` + `backend/tests/UserManagement.Api.Tests`)**
    - *Decision:* Keep clean internal boundaries (`Controllers/` -> `Services/` -> `Data/` + `Domain/` + `Contracts/`) inside a single API project rather than splitting into a 4-project Clean/Onion architecture with MediatR and AutoMapper.
    - *Rationale:* For a focused 1-aggregate MVP, extra assemblies and mediator glue add indirection without clarity. Business rules and RBAC live in testable services (`AuthService`, `UserService`), while controllers remain thin HTTP adapters. Existing namespaces split cleanly into separate projects if the domain expands later.
 
 2. **EF Core 10 + SQLite + Committed SQL Script**
-   - *Decision:* Use SQLite (`Microsoft.EntityFrameworkCore.Sqlite`) with committed EF Core migrations (`src/UserManagement.Api/Data/Migrations/`) and an exported DDL script (`migrations/001_InitialCreate.sql`).
+   - *Decision:* Use SQLite (`Microsoft.EntityFrameworkCore.Sqlite`) with committed EF Core migrations (`backend/src/UserManagement.Api/Data/Migrations/`) and an exported DDL script ([`backend/migrations/001_InitialCreate.sql`](backend/migrations/001_InitialCreate.sql)).
    - *Rationale:* Unlike EF InMemory, SQLite enforces real relational constraints (`IX_Users_Email` unique index) and executes real SQL queries while requiring zero external database setup for reviewers. `DateTimeOffset` properties use an ISO-8601 UTC `ValueConverter` so `ORDER BY CreatedAtUtc DESC` translates cleanly in SQLite.
 
 3. **Defense-in-Depth RBAC & Anti-Enumeration**
@@ -115,10 +128,10 @@ Base URL: `http://localhost:5080` · Error format: RFC 9457 `application/problem
 
 4. **Built-in .NET 10 OpenAPI + Swagger UI**
    - *Decision:* Pair `Microsoft.AspNetCore.OpenApi` (with a custom Bearer `IOpenApiDocumentTransformer` and XML docs) with `Swashbuckle.AspNetCore.SwaggerUI`.
-   - *Rationale:* Avoids `Microsoft.OpenApi` v1/v2 conflicts on .NET 10 while giving reviewers interactive Swagger UI testing with JWT Bearer authorization and a committed `swagger.json`.
+   - *Rationale:* Avoids `Microsoft.OpenApi` v1/v2 conflicts on .NET 10 while giving reviewers interactive Swagger UI testing with JWT Bearer authorization and a committed [`backend/swagger.json`](backend/swagger.json).
 
 5. **Minimal Angular 22 Standalone Frontend**
-   - *Decision:* Standalone components, Angular Signals, functional `HttpInterceptorFn` & route guards, zero UI library dependencies, and `proxy.conf.json`.
+   - *Decision:* Standalone components, Angular Signals, functional `HttpInterceptorFn` & route guards, zero UI library dependencies, and [`frontend/proxy.conf.json`](frontend/proxy.conf.json).
    - *Rationale:* Demonstrates full end-to-end API consumption (Login, Registration, Self Profile + Self-Deactivate, Admin Paginated/Filtered Directory + Create + Deactivate) while staying lightweight (~90 kB gzipped).
 
 ---

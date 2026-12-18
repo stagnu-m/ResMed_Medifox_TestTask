@@ -1,8 +1,8 @@
 services:
   api:
     build:
-      context: .
-      dockerfile: Dockerfile
+      context: ../backend
+      dockerfile: ../devops/Dockerfile
     ports:
       - "5080:5080"
     environment:

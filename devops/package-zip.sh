@@ -12,28 +12,19 @@ cd "${ROOT_DIR}"
 
 zip -r "${ZIP_PATH}" \
   .gitignore \
-  .config \
-  UserManagement.sln \
   README.md \
-  README.de.md \
-  IMPLEMENTATION_PLAN.md \
-  swagger.json \
-  Dockerfile \
-  .dockerignore \
-  docker-compose.yml \
-  migrations \
-  scripts \
-  src \
-  tests \
-  client \
+  backend \
+  frontend \
+  devops \
+  readme \
   -x "*/bin/*" \
   -x "*/obj/*" \
   -x "*/App_Data/*" \
   -x "*.db" \
   -x "*.db-*" \
-  -x "client/node_modules/*" \
-  -x "client/dist/*" \
-  -x "client/.angular/*" \
+  -x "frontend/node_modules/*" \
+  -x "frontend/dist/*" \
+  -x "frontend/.angular/*" \
   -x "*.DS_Store" \
   -x "*/.nuget/*"
 

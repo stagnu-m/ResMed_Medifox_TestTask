@@ -1,8 +1,21 @@
-🌐 [English](README.md) | **Deutsch**
+🌐 [English](../README.md) | **Deutsch**
 
 # User Management API (ASP.NET Core 10 + Angular 22)
 
 Ein sauber strukturiertes, sicheres und gut testbares User-Management-MVP auf Basis von **C# / ASP.NET Core 10**, **EF Core 10 (SQLite)**, **JWT-Bearer-Authentifizierung**, **Swagger / OpenAPI** sowie einem schlanken **Angular-22**-Standalone-Frontend.
+
+---
+
+## Projektstruktur
+
+```text
+.
+├── README.md                  # Hauptdokumentation (Englisch)
+├── backend/                   # ASP.NET Core 10 API, EF-Core-SQLite-Migrationen, xUnit-Tests, swagger.json
+├── frontend/                  # Minimaler Angular-22-Standalone-Client + Dev-Proxy
+├── devops/                    # Dockerfile, docker-compose.yml, ZIP-Paketierungsskript
+└── readme/                    # Übersetzte Dokumentation (README.de.md) & Implementierungsplan
+```
 
 ---
 
@@ -16,7 +29,7 @@ Ein sauber strukturiertes, sicheres und gut testbares User-Management-MVP auf Ba
 ### 1. Backend-API starten (ohne externe Abhängigkeiten)
 
 ```bash
-dotnet run --project src/UserManagement.Api
+dotnet run --project backend/src/UserManagement.Api
 ```
 
 Beim Start im `Development`-Modus führt die API automatisch folgende Schritte aus:
@@ -24,7 +37,7 @@ Beim Start im `Development`-Modus führt die API automatisch folgende Schritte a
 2. Legt idempotent zwei Demo-Konten an, sodass alle Funktionen sofort getestet werden können.
 3. Stellt API und Swagger UI unter **`http://localhost:5080`** bereit:
    - **Swagger UI:** `http://localhost:5080/swagger`
-   - **OpenAPI-JSON:** `http://localhost:5080/swagger/v1/swagger.json` (zusätzlich statisch im Repo unter [`swagger.json`](swagger.json))
+   - **OpenAPI-JSON:** `http://localhost:5080/swagger/v1/swagger.json` (zusätzlich statisch im Repo unter [`backend/swagger.json`](../backend/swagger.json))
    - **Health Check:** `http://localhost:5080/health`
 
 #### Vorbefüllte Demo-Konten (`Development`)
@@ -42,7 +55,7 @@ Beim Start im `Development`-Modus führt die API automatisch folgende Schritte a
 ### 2. Automatisierte Tests ausführen
 
 ```bash
-dotnet test
+dotnet test backend/UserManagement.sln
 ```
 
 Führt 24 automatisierte Unit- und `WebApplicationFactory`-Integrationstests aus (Passwort-Hashing, JWT-Claim-Hygiene, RBAC `401`/`403`, Schutz gegen E-Mail-Enumeration `202`, SQL-Injection-Sicherheit bei Sonderzeichen im Passwort, Paginierung/Filterung, Soft Delete, Validierung mit RFC-9457-`ProblemDetails` und OpenAPI-Generierung).
@@ -52,16 +65,16 @@ Führt 24 automatisierte Unit- und `WebApplicationFactory`-Integrationstests aus
 In einem zweiten Terminal (während die API auf Port `5080` läuft):
 
 ```bash
-npm --prefix client install
-npm --prefix client start
+npm --prefix frontend install
+npm --prefix frontend start
 ```
 
-Anschließend **`http://localhost:4200`** öffnen. Der Entwicklungsserver leitet `/api/*` über [`client/proxy.conf.json`](client/proxy.conf.json) direkt an `http://localhost:5080` weiter (keine CORS-Probleme; zusätzlich ist CORS für `http://localhost:4200` im `Development`-Modus aktiviert).
+Anschließend **`http://localhost:4200`** öffnen. Der Entwicklungsserver leitet `/api/*` über [`frontend/proxy.conf.json`](../frontend/proxy.conf.json) direkt an `http://localhost:5080` weiter (keine CORS-Probleme; zusätzlich ist CORS für `http://localhost:4200` im `Development`-Modus aktiviert).
 
 ### 4. Start via Docker Compose (optional)
 
 ```bash
-docker compose up --build
+docker compose -f devops/docker-compose.yml up --build
 ```
 
 Stellt API und Swagger UI unter **`http://localhost:5080/swagger`** mit persistentem SQLite-Volume (`usermanagement_data`) bereit.
@@ -69,7 +82,7 @@ Stellt API und Swagger UI unter **`http://localhost:5080/swagger`** mit persiste
 ### 5. Sauberes Abgabe-ZIP erstellen
 
 ```bash
-./scripts/package-zip.sh
+./devops/package-zip.sh
 ```
 
 Erzeugt `dist/UserManagement-Submission.zip` ohne `bin/`, `obj/`, `node_modules/`, `dist/`, `.git/` oder lokale `.db`-Dateien.
@@ -101,12 +114,12 @@ Basis-URL: `http://localhost:5080` · Fehlerformat: RFC 9457 `application/proble
 
 ## Architekturentscheidungen & Abwägungen
 
-1. **Feature-orientierte 2-Projekt-Lösung (`src/UserManagement.Api` + `tests/UserManagement.Api.Tests`)**
+1. **Feature-orientierte 2-Projekt-Lösung (`backend/src/UserManagement.Api` + `backend/tests/UserManagement.Api.Tests`)**
    - *Entscheidung:* Klare interne Schichtentrennung (`Controllers/` -> `Services/` -> `Data/` + `Domain/` + `Contracts/`) innerhalb eines API-Projekts statt einer 4-Projekt-Onion-Architektur mit MediatR und AutoMapper.
    - *Begründung:* Für ein fokussiertes MVP mit einem Aggregat (`User`) erzeugen zusätzliche Assemblies und Mediator-Boilerplate unnötige Indirektion ohne funktionalen Mehrwert. Geschäftslogik und RBAC liegen sauber in testbaren Services (`AuthService`, `UserService`), während Controller schlanke HTTP-Adapter bleiben. Bei weiterem Wachstum lassen sich die bestehenden Namespaces nahtlos in separate Projekte aufteilen.
 
 2. **EF Core 10 + SQLite + versioniertes SQL-Migrationsskript**
-   - *Entscheidung:* SQLite (`Microsoft.EntityFrameworkCore.Sqlite`) mit eingecheckten EF-Core-Migrationen (`src/UserManagement.Api/Data/Migrations/`) sowie exportiertem DDL-Skript (`migrations/001_InitialCreate.sql`).
+   - *Entscheidung:* SQLite (`Microsoft.EntityFrameworkCore.Sqlite`) mit eingecheckten EF-Core-Migrationen (`backend/src/UserManagement.Api/Data/Migrations/`) sowie exportiertem DDL-Skript ([`backend/migrations/001_InitialCreate.sql`](../backend/migrations/001_InitialCreate.sql)).
    - *Begründung:* Im Gegensatz zum EF-InMemory-Provider erzwingt SQLite echte relationale Constraints (Unique-Index `IX_Users_Email`) und führt echtes SQL aus, benötigt jedoch keinerlei lokale Datenbank-Installation für Reviewer. `DateTimeOffset`-Spalten nutzen einen ISO-8601-UTC-`ValueConverter`, sodass `ORDER BY CreatedAtUtc DESC` zuverlässig in SQLite übersetzt wird.
 
 3. **Defense-in-Depth für RBAC & Anti-Enumeration**
@@ -115,10 +128,10 @@ Basis-URL: `http://localhost:5080` · Fehlerformat: RFC 9457 `application/proble
 
 4. **Integriertes .NET-10-OpenAPI + Swagger UI**
    - *Entscheidung:* Kombination aus `Microsoft.AspNetCore.OpenApi` (mit eigenem Bearer-`IOpenApiDocumentTransformer` und XML-Kommentaren) und `Swashbuckle.AspNetCore.SwaggerUI`.
-   - *Begründung:* Vermeidet `Microsoft.OpenApi`-v1/v2-Konflikte unter .NET 10 und bietet gleichzeitig die gewohnte interaktive Swagger UI inklusive Bearer-Authorize-Button und statischer `swagger.json`.
+   - *Begründung:* Vermeidet `Microsoft.OpenApi`-v1/v2-Konflikte unter .NET 10 und bietet gleichzeitig die gewohnte interaktive Swagger UI inklusive Bearer-Authorize-Button und statischer [`backend/swagger.json`](../backend/swagger.json).
 
 5. **Schlankes Angular-22-Standalone-Frontend**
-   - *Entscheidung:* Standalone-Komponenten, Angular Signals, funktionale `HttpInterceptorFn` & Route-Guards, keine externen UI-Frameworks und lokale Entwicklung über `proxy.conf.json`.
+   - *Entscheidung:* Standalone-Komponenten, Angular Signals, funktionale `HttpInterceptorFn` & Route-Guards, keine externen UI-Frameworks und lokale Entwicklung über [`frontend/proxy.conf.json`](../frontend/proxy.conf.json).
    - *Begründung:* Demonstriert den vollständigen End-to-End-Fluss (Login, Registrierung, eigenes Profil inkl. Selbst-Deaktivierung, Admin-Übersicht mit Paginierung/Filtern/Anlage/Deaktivierung) bei minimalem Footprint (~90 kB gzipped).
 
 ---
