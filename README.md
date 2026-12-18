@@ -15,7 +15,7 @@ A clean, secure, testable User Management MVP built with **C# / ASP.NET Core 10*
 ├── backend/                   # ASP.NET Core 10 API, EF Core SQLite migrations, xUnit tests, swagger.json
 ├── frontend/                  # Minimal Angular 22 standalone client + dev proxy
 ├── devops/                    # Dockerfiles (API + Angular/Nginx), docker-compose.yml, CI summary & ZIP scripts
-└── readme/                    # Translated documentation (README.de.md)
+└── readme/                    # Translated documentation (README.de.md) & manual curl demo guide (CURL_DEMO.md)
 ```
 
 ---
