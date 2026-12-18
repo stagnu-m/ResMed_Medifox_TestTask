@@ -4,6 +4,7 @@
   "scripts": {
     "ng": "ng",
     "start": "ng serve --proxy-config proxy.conf.json",
+    "typecheck": "tsc --noEmit --noUnusedLocals --noUnusedParameters -p tsconfig.app.json",
     "build": "ng build",
     "watch": "ng build --watch --configuration development"
   },

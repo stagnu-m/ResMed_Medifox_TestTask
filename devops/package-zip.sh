@@ -12,6 +12,7 @@ cd "${ROOT_DIR}"
 
 zip -r "${ZIP_PATH}" \
   .gitignore \
+  .github \
   README.md \
   backend \
   frontend \

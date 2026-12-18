@@ -1,0 +1,61 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  frontend:
+    name: Frontend (Angular 22)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '22'
+          cache: 'npm'
+          cache-dependency-path: frontend/package-lock.json
+      - id: install
+        run: npm --prefix frontend ci --no-audit --no-fund
+      - id: typecheck
+        run: npm --prefix frontend run typecheck
+      - id: build
+        env:
+          NG_CLI_ANALYTICS: 'false'
+        run: npm --prefix frontend run build
+      - name: Publish Frontend Summary
+        if: always()
+        env:
+          STEP_INSTALL: ${{ steps.install.outcome }}
+          STEP_TYPECHECK: ${{ steps.typecheck.outcome }}
+          STEP_BUILD: ${{ steps.build.outcome }}
+        run: node devops/ci-summary.mjs frontend
+
+  backend:
+    name: Backend (.NET 10)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: '10.0.x'
+      - id: restore
+        run: dotnet restore backend/UserManagement.sln
+      - id: build
+        run: >-
+          dotnet build backend/UserManagement.sln --no-restore --configuration Release
+          /p:EnforceCodeStyleInBuild=true /p:GenerateDocumentationFile=true /p:NoWarn=1591
+      - id: test
+        run: >-
+          dotnet test backend/UserManagement.sln --no-build --configuration Release
+          --logger "console;verbosity=normal"
+          --logger "trx;LogFileName=backend-results.trx"
+          --results-directory /tmp/dotnet-test-results
+      - name: Publish Backend Summary
+        if: always()
+        env:
+          STEP_RESTORE: ${{ steps.restore.outcome }}
+          STEP_BUILD: ${{ steps.build.outcome }}
+          STEP_TEST: ${{ steps.test.outcome }}
+        run: node devops/ci-summary.mjs backend /tmp/dotnet-test-results/backend-results.trx

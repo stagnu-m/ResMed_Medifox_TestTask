@@ -11,9 +11,10 @@ Ein sauber strukturiertes, sicheres und gut testbares User-Management-MVP auf Ba
 ```text
 .
 ├── README.md                  # Hauptdokumentation (Englisch)
+├── .github/workflows/ci.yml   # GitHub Actions CI (Backend .NET 10 + Frontend Angular 22 + Einzeltest-Übersicht)
 ├── backend/                   # ASP.NET Core 10 API, EF-Core-SQLite-Migrationen, xUnit-Tests, swagger.json
 ├── frontend/                  # Minimaler Angular-22-Standalone-Client + Dev-Proxy
-├── devops/                    # Dockerfiles (API + Angular/Nginx), docker-compose.yml, ZIP-Paketierungsskript
+├── devops/                    # Dockerfiles (API + Angular/Nginx), docker-compose.yml, CI-Summary- & ZIP-Skripte
 └── readme/                    # Übersetzte Dokumentation (README.de.md)
 ```
 

@@ -11,9 +11,10 @@ A clean, secure, testable User Management MVP built with **C# / ASP.NET Core 10*
 ```text
 .
 ├── README.md                  # Main documentation (English)
+├── .github/workflows/ci.yml   # GitHub Actions CI (Backend .NET 10 + Frontend Angular 22 + per-test summary)
 ├── backend/                   # ASP.NET Core 10 API, EF Core SQLite migrations, xUnit tests, swagger.json
 ├── frontend/                  # Minimal Angular 22 standalone client + dev proxy
-├── devops/                    # Dockerfiles (API + Angular/Nginx), docker-compose.yml, ZIP packaging script
+├── devops/                    # Dockerfiles (API + Angular/Nginx), docker-compose.yml, CI summary & ZIP scripts
 └── readme/                    # Translated documentation (README.de.md)
 ```
 
