@@ -1,6 +1,8 @@
-import { appendFileSync, existsSync, readFileSync } from 'node:fs';
+import { appendFileSync, existsSync, readdirSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
 
 const [mode, reportPath] = process.argv.slice(2);
+const TEST_SOURCE_ROOT = 'backend/tests/UserManagement.Api.Tests';
 
 const formatOutcome = (outcome) => {
   switch ((outcome ?? '').toLowerCase()) {
@@ -44,7 +46,61 @@ const formatDurationMs = (trxDuration) => {
   return totalMs < 1_000 ? `${Math.round(totalMs)} ms` : `${(totalMs / 1_000).toFixed(2)} s`;
 };
 
-const parseTrx = (xml) => {
+const formatSuiteName = (fullClass) => {
+  const segments = fullClass.split('.').filter(Boolean);
+  if (segments.length >= 2) {
+    return `${segments[segments.length - 2]} / ${segments[segments.length - 1]}`;
+  }
+  return segments[0] || 'Tests';
+};
+
+const collectCsFiles = (dir) => {
+  if (!existsSync(dir)) return [];
+  const entries = readdirSync(dir, { withFileTypes: true });
+  const dirs = entries
+    .filter((e) => e.isDirectory() && e.name !== 'bin' && e.name !== 'obj')
+    .map((e) => e.name)
+    .sort((a, b) => a.localeCompare(b));
+  const files = entries
+    .filter((e) => e.isFile() && e.name.endsWith('.cs'))
+    .map((e) => e.name)
+    .sort((a, b) => a.localeCompare(b));
+
+  const result = [];
+  for (const d of dirs) {
+    result.push(...collectCsFiles(join(dir, d)));
+  }
+  for (const f of files) {
+    result.push(join(dir, f));
+  }
+  return result;
+};
+
+const loadSourceTestOrder = (rootDir) => {
+  const order = new Map();
+  let index = 0;
+
+  for (const filePath of collectCsFiles(rootDir)) {
+    const content = readFileSync(filePath, 'utf8');
+    const nsMatch = /^\s*namespace\s+([\w.]+)/m.exec(content);
+    const classMatch = /\bclass\s+(\w+)/.exec(content);
+    if (!nsMatch || !classMatch) continue;
+
+    const fullClass = `${nsMatch[1]}.${classMatch[1]}`;
+    const testMethodRegex =
+      /\[(?:Fact|Theory)\b[^\]]*\](?:\s*\[[^\]]*\])*\s*public\s+(?:async\s+)?(?:Task|void)\s+(\w+)\s*\(/g;
+    for (const match of content.matchAll(testMethodRegex)) {
+      const key = `${fullClass}.${match[1]}`;
+      if (!order.has(key)) {
+        order.set(key, index++);
+      }
+    }
+  }
+
+  return order;
+};
+
+const parseTrx = (xml, sourceOrder) => {
   const countersTag = /<Counters\b[^>]*\/?>/.exec(xml)?.[0] ?? '';
   const summary = {
     total: Number(getAttr(countersTag, 'total') || 0),
@@ -55,15 +111,16 @@ const parseTrx = (xml) => {
       Number(getAttr(countersTag, 'inconclusive') || 0),
   };
 
-  // Map testId -> className from <TestDefinitions><UnitTest>
+  // Map testId -> fullClass from <TestDefinitions><UnitTest>
   const classByTestId = new Map();
   const unitTestRegex = /<UnitTest\b[^>]*\bid="([^"]+)"[^>]*>([\s\S]*?)<\/UnitTest>/g;
   for (const match of xml.matchAll(unitTestRegex)) {
     const [, testId, body] = match;
     const testMethodTag = /<TestMethod\b[^>]*\/?>/.exec(body)?.[0] ?? '';
     const fullClass = getAttr(testMethodTag, 'className').split(',')[0].trim();
-    const shortClass = fullClass.split('.').pop() || 'Tests';
-    classByTestId.set(testId, shortClass);
+    if (fullClass) {
+      classByTestId.set(testId, fullClass);
+    }
   }
 
   // Parse each <UnitTestResult>
@@ -76,18 +133,24 @@ const parseTrx = (xml) => {
     const outcome = getAttr(attrs, 'outcome');
     const duration = getAttr(attrs, 'duration');
 
-    const parts = rawName.split('.');
-    const methodName = parts.pop() || rawName;
-    const suiteName =
+    const fullClass =
       classByTestId.get(testId) ||
-      (parts.length > 0 ? parts[parts.length - 1] : 'Tests');
+      (rawName.includes('.') ? rawName.slice(0, rawName.lastIndexOf('.')) : 'Tests');
+    const methodName = rawName.startsWith(`${fullClass}.`)
+      ? rawName.slice(fullClass.length + 1)
+      : rawName.split('.').pop() || rawName;
+    const baseMethodName = methodName.split('(')[0];
+    const suiteName = formatSuiteName(fullClass);
+    const sourceIndex = sourceOrder.get(`${fullClass}.${baseMethodName}`) ?? Number.MAX_SAFE_INTEGER;
 
     const errorMessage = decodeXml(/<Message>([\s\S]*?)<\/Message>/.exec(body)?.[1] ?? '').trim();
     const stackTrace = decodeXml(/<StackTrace>([\s\S]*?)<\/StackTrace>/.exec(body)?.[1] ?? '').trim();
 
     tests.push({
+      fullClass,
       suiteName,
       methodName,
+      sourceIndex,
       outcome,
       duration: formatDurationMs(duration),
       errorMessage,
@@ -95,8 +158,11 @@ const parseTrx = (xml) => {
     });
   }
 
-  tests.sort((a, b) =>
-    a.suiteName.localeCompare(b.suiteName) || a.methodName.localeCompare(b.methodName),
+  tests.sort(
+    (a, b) =>
+      a.fullClass.localeCompare(b.fullClass) ||
+      a.sourceIndex - b.sourceIndex ||
+      a.methodName.localeCompare(b.methodName),
   );
 
   return { summary, tests };
@@ -139,7 +205,8 @@ const buildBackendSummary = () => {
   }
 
   const xml = readFileSync(reportPath, 'utf8');
-  const { summary, tests } = parseTrx(xml);
+  const sourceOrder = loadSourceTestOrder(TEST_SOURCE_ROOT);
+  const { summary, tests } = parseTrx(xml, sourceOrder);
 
   lines.push(
     `### Test Results: **${summary.passed}/${summary.total} passed** · ${summary.failed} failed · ${summary.skipped} skipped`,
@@ -174,7 +241,7 @@ const buildBackendSummary = () => {
     for (const f of failures) {
       lines.push(
         `<details>`,
-        `<summary>❌ ${f.suiteName}.${f.methodName}</summary>`,
+        `<summary>❌ ${f.suiteName} · ${f.methodName}</summary>`,
         '',
         '```text',
         [f.errorMessage, f.stackTrace].filter(Boolean).join('\n\n'),
