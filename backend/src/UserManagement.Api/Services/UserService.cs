@@ -36,20 +36,16 @@ public sealed class UserService(
                 _messages.OnlyAdminsCanAssignAdminRole);
         }
 
-        var normalizedEmail = request.Email.Trim().ToLowerInvariant();
+        var normalizedEmail = User.NormalizeEmail(request.Email);
         var exists = await db.Users.AnyAsync(u => u.Email == normalizedEmail, ct);
         if (exists)
         {
-            if (caller.IsAdmin)
+            if (!caller.IsAdmin)
             {
-                return ServiceResult<CreateUserOutcome>.Fail(
-                    ServiceErrorKind.Conflict,
-                    _messages.EmailAlreadyExists);
+                PasswordTimingGuard.SimulateHash(passwordHasher, request.Password);
             }
 
-            PasswordTimingGuard.SimulateHash(passwordHasher, request.Password);
-            return ServiceResult<CreateUserOutcome>.Success(
-                new CreateUserOutcome(true, null, _messages.AnonymousRegistrationAccepted));
+            return DuplicateEmailResult(caller);
         }
 
         var user = new User
@@ -72,22 +68,19 @@ public sealed class UserService(
         }
         catch (DbUpdateException)
         {
-            if (caller.IsAdmin)
+            db.Entry(user).State = EntityState.Detached;
+            if (await db.Users.AnyAsync(u => u.Email == normalizedEmail, ct))
             {
-                return ServiceResult<CreateUserOutcome>.Fail(
-                    ServiceErrorKind.Conflict,
-                    _messages.EmailAlreadyExists);
+                return DuplicateEmailResult(caller);
             }
 
-            return ServiceResult<CreateUserOutcome>.Success(
-                new CreateUserOutcome(true, null, _messages.AnonymousRegistrationAccepted));
+            throw;
         }
 
         return caller.IsAdmin
             ? ServiceResult<CreateUserOutcome>.Success(
                 new CreateUserOutcome(false, UserResponse.FromEntity(user), null))
-            : ServiceResult<CreateUserOutcome>.Success(
-                new CreateUserOutcome(true, null, _messages.AnonymousRegistrationAccepted));
+            : AnonymousAccepted();
     }
 
     public async Task<ServiceResult<UserResponse>> GetByIdAsync(
@@ -95,17 +88,9 @@ public sealed class UserService(
         CallerContext caller,
         CancellationToken ct = default)
     {
-        if (!caller.IsAuthenticated)
+        if (AuthorizeSelfOrAdmin<UserResponse>(caller, id, _messages.ForbiddenViewUser) is { } authError)
         {
-            return ServiceResult<UserResponse>.Fail(ServiceErrorKind.Unauthorized, _messages.AuthenticationRequired);
-        }
-
-        // Enforce self-only RBAC before touching the database to prevent GUID enumeration.
-        if (!caller.IsAdmin && caller.UserId != id)
-        {
-            return ServiceResult<UserResponse>.Fail(
-                ServiceErrorKind.Forbidden,
-                _messages.ForbiddenViewUser);
+            return authError;
         }
 
         var user = await db.Users
@@ -132,18 +117,9 @@ public sealed class UserService(
         CallerContext caller,
         CancellationToken ct = default)
     {
-        if (!caller.IsAuthenticated)
+        if (AuthorizeAdmin<PagedResponse<UserResponse>>(caller, _messages.AdminRequiredToListUsers) is { } authError)
         {
-            return ServiceResult<PagedResponse<UserResponse>>.Fail(
-                ServiceErrorKind.Unauthorized,
-                _messages.AuthenticationRequired);
-        }
-
-        if (!caller.IsAdmin)
-        {
-            return ServiceResult<PagedResponse<UserResponse>>.Fail(
-                ServiceErrorKind.Forbidden,
-                _messages.AdminRequiredToListUsers);
+            return authError;
         }
 
         var usersQuery = db.Users.AsNoTracking().AsQueryable();
@@ -198,15 +174,9 @@ public sealed class UserService(
         CallerContext caller,
         CancellationToken ct = default)
     {
-        if (!caller.IsAuthenticated)
+        if (AuthorizeSelfOrAdmin<UserResponse>(caller, id, _messages.ForbiddenUpdateUser) is { } authError)
         {
-            return ServiceResult<UserResponse>.Fail(ServiceErrorKind.Unauthorized, _messages.AuthenticationRequired);
-        }
-
-        // Enforce self-or-Admin RBAC before touching the database to prevent GUID enumeration.
-        if (!caller.IsAdmin && caller.UserId != id)
-        {
-            return ServiceResult<UserResponse>.Fail(ServiceErrorKind.Forbidden, _messages.ForbiddenUpdateUser);
+            return authError;
         }
 
         var user = await db.Users.SingleOrDefaultAsync(u => u.Id == id, ct);
@@ -228,18 +198,12 @@ public sealed class UserService(
         CallerContext caller,
         CancellationToken ct = default)
     {
-        if (!caller.IsAuthenticated)
+        if (AuthorizeSelfOrAdmin<bool>(caller, id, _messages.ForbiddenUpdateUser) is { } authError)
         {
-            return ServiceResult<bool>.Fail(ServiceErrorKind.Unauthorized, _messages.AuthenticationRequired);
+            return authError;
         }
 
-        // Enforce self-or-Admin RBAC before touching the database to prevent GUID enumeration.
-        if (!caller.IsAdmin && caller.UserId != id)
-        {
-            return ServiceResult<bool>.Fail(ServiceErrorKind.Forbidden, _messages.ForbiddenUpdateUser);
-        }
-
-        var isSelf = caller.UserId == id;
+        var isSelf = caller.IsSelf(id);
         if (isSelf && string.IsNullOrEmpty(request.CurrentPassword))
         {
             return ServiceResult<bool>.Fail(ServiceErrorKind.Validation, _messages.CurrentPasswordRequired);
@@ -276,20 +240,12 @@ public sealed class UserService(
         CallerContext caller,
         CancellationToken ct = default)
     {
-        if (!caller.IsAuthenticated)
+        if (AuthorizeSelfOrAdmin<bool>(caller, id, _messages.ForbiddenDeactivateUser) is { } authError)
         {
-            return ServiceResult<bool>.Fail(ServiceErrorKind.Unauthorized, _messages.AuthenticationRequired);
+            return authError;
         }
 
-        // Enforce self-or-Admin RBAC before touching the database to prevent GUID enumeration.
-        if (!caller.IsAdmin && caller.UserId != id)
-        {
-            return ServiceResult<bool>.Fail(
-                ServiceErrorKind.Forbidden,
-                _messages.ForbiddenDeactivateUser);
-        }
-
-        if (caller.IsAdmin && caller.UserId == id)
+        if (caller.IsAdmin && caller.IsSelf(id))
         {
             return ServiceResult<bool>.Fail(
                 ServiceErrorKind.Conflict,
@@ -311,4 +267,44 @@ public sealed class UserService(
 
         return ServiceResult<bool>.Success(true);
     }
+
+    private ServiceResult<T>? AuthorizeSelfOrAdmin<T>(CallerContext caller, Guid targetUserId, string forbiddenMessage)
+    {
+        if (!caller.IsAuthenticated)
+        {
+            return ServiceResult<T>.Fail(ServiceErrorKind.Unauthorized, _messages.AuthenticationRequired);
+        }
+
+        // Enforce self-or-Admin RBAC before touching the database to prevent GUID enumeration.
+        if (!caller.CanAccessUser(targetUserId))
+        {
+            return ServiceResult<T>.Fail(ServiceErrorKind.Forbidden, forbiddenMessage);
+        }
+
+        return null;
+    }
+
+    private ServiceResult<T>? AuthorizeAdmin<T>(CallerContext caller, string forbiddenMessage)
+    {
+        if (!caller.IsAuthenticated)
+        {
+            return ServiceResult<T>.Fail(ServiceErrorKind.Unauthorized, _messages.AuthenticationRequired);
+        }
+
+        if (!caller.IsAdmin)
+        {
+            return ServiceResult<T>.Fail(ServiceErrorKind.Forbidden, forbiddenMessage);
+        }
+
+        return null;
+    }
+
+    private ServiceResult<CreateUserOutcome> DuplicateEmailResult(CallerContext caller) =>
+        caller.IsAdmin
+            ? ServiceResult<CreateUserOutcome>.Fail(ServiceErrorKind.Conflict, _messages.EmailAlreadyExists)
+            : AnonymousAccepted();
+
+    private ServiceResult<CreateUserOutcome> AnonymousAccepted() =>
+        ServiceResult<CreateUserOutcome>.Success(
+            new CreateUserOutcome(true, null, _messages.AnonymousRegistrationAccepted));
 }

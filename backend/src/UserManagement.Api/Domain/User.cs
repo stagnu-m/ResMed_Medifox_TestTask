@@ -11,4 +11,6 @@ public sealed class User
     public bool IsActive { get; set; } = true;
     public DateTimeOffset CreatedAtUtc { get; set; }
     public DateTimeOffset? DeactivatedAtUtc { get; set; }
+
+    public static string NormalizeEmail(string email) => email.Trim().ToLowerInvariant();
 }

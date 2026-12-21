@@ -361,6 +361,27 @@ public sealed class UserServiceTests : IAsyncLifetime
         Assert.Equal(ServiceErrorKind.Validation, result.ErrorKind);
     }
 
+    [Fact]
+    public async Task ProtectedMethods_UnauthenticatedCaller_ReturnUnauthorized()
+    {
+        var id = Guid.NewGuid();
+
+        var getResult = await _userService.GetByIdAsync(id, CallerContext.Anonymous);
+        var listResult = await _userService.ListAsync(new UserQueryParameters(), CallerContext.Anonymous);
+        var updateResult = await _userService.UpdateAsync(id, new UpdateUserRequest("First", "Last"), CallerContext.Anonymous);
+        var passwordResult = await _userService.ChangePasswordAsync(
+            id,
+            new ChangePasswordRequest("Old!Password2026#", "New!Password2026#"),
+            CallerContext.Anonymous);
+        var deactivateResult = await _userService.DeactivateAsync(id, CallerContext.Anonymous);
+
+        Assert.Equal(ServiceErrorKind.Unauthorized, getResult.ErrorKind);
+        Assert.Equal(ServiceErrorKind.Unauthorized, listResult.ErrorKind);
+        Assert.Equal(ServiceErrorKind.Unauthorized, updateResult.ErrorKind);
+        Assert.Equal(ServiceErrorKind.Unauthorized, passwordResult.ErrorKind);
+        Assert.Equal(ServiceErrorKind.Unauthorized, deactivateResult.ErrorKind);
+    }
+
     private User SeedUser(
         string email,
         UserRole role,
