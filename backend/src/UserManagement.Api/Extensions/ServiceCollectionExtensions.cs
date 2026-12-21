@@ -1,5 +1,4 @@
 using System.Globalization;
-using System.Text;
 using System.Threading.RateLimiting;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Identity;
@@ -40,8 +39,8 @@ public static class ServiceCollectionExtensions
         services.AddOptions<JwtOptions>()
             .Bind(configuration.GetSection(JwtOptions.SectionName))
             .ValidateDataAnnotations()
-            .Validate(o => Encoding.UTF8.GetByteCount(o.SigningKey) >= 32,
-                "Jwt:SigningKey must be at least 32 bytes long.")
+            .Validate(o => o.HasValidSigningKey(),
+                $"Jwt:SigningKey must be at least {JwtOptions.MinSigningKeyBytes} bytes long.")
             .ValidateOnStart();
 
         services
@@ -61,7 +60,7 @@ public static class ServiceCollectionExtensions
                     ValidateAudience = true,
                     ValidAudience = jwtOptions.Audience,
                     ValidateIssuerSigningKey = true,
-                    IssuerSigningKey = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(jwtOptions.SigningKey)),
+                    IssuerSigningKey = jwtOptions.CreateSigningKey(),
                     ValidAlgorithms = [SecurityAlgorithms.HmacSha256],
                     ValidateLifetime = true,
                     ClockSkew = TimeSpan.FromSeconds(30),

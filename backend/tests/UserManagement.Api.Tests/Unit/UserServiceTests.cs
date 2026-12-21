@@ -181,6 +181,14 @@ public sealed class UserServiceTests : IAsyncLifetime
         Assert.True(searchFiltered.IsSuccess);
         Assert.Single(searchFiltered.Value!.Items);
         Assert.Equal(u1.Id, searchFiltered.Value.Items[0].Id);
+
+        // SQL LIKE wildcards '%' and '_' must match literally, not return all rows.
+        var percentSearch = await _userService.ListAsync(new UserQueryParameters { Search = "%" }, adminCaller);
+        var underscoreSearch = await _userService.ListAsync(new UserQueryParameters { Search = "_" }, adminCaller);
+        Assert.True(percentSearch.IsSuccess);
+        Assert.Empty(percentSearch.Value!.Items);
+        Assert.True(underscoreSearch.IsSuccess);
+        Assert.Empty(underscoreSearch.Value!.Items);
     }
 
     [Fact]

@@ -137,6 +137,42 @@ public sealed class AuthServiceTests : IAsyncLifetime
         Assert.Equal("Custom login failure message.", result.ErrorMessage);
     }
 
+    [Fact]
+    public async Task LoginAsync_RehashesAndPersistsPassword_WhenHasherReturnsSuccessRehashNeeded()
+    {
+        var user = CreateUser("rehash@example.com", "Legacy!Password2026#", UserRole.User);
+        _db.Users.Add(user);
+        await _db.SaveChangesAsync();
+
+        var jwtService = new JwtTokenService(Options.Create(new JwtOptions
+        {
+            Issuer = "UserManagement.Api",
+            Audience = "UserManagement.Client",
+            SigningKey = "super-secret-signing-key-at-least-32-bytes-long!",
+            ExpirationMinutes = 60
+        }));
+        var rehashService = new AuthService(
+            _db,
+            new RehashNeededPasswordHasher(),
+            jwtService,
+            Options.Create(new ApiMessageOptions()),
+            NullLogger<AuthService>.Instance);
+
+        var result = await rehashService.LoginAsync(new LoginRequest("rehash@example.com", "Legacy!Password2026#"));
+
+        Assert.True(result.IsSuccess);
+        var reloaded = await _db.Users.AsNoTracking().SingleAsync(u => u.Id == user.Id);
+        Assert.Equal("upgraded-hash-v2", reloaded.PasswordHash);
+    }
+
+    private sealed class RehashNeededPasswordHasher : IPasswordHasher<User>
+    {
+        public string HashPassword(User user, string password) => "upgraded-hash-v2";
+
+        public PasswordVerificationResult VerifyHashedPassword(User user, string hashedPassword, string providedPassword) =>
+            PasswordVerificationResult.SuccessRehashNeeded;
+    }
+
     private User CreateUser(string email, string password, UserRole role, bool isActive = true)
     {
         var user = new User

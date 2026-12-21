@@ -17,16 +17,6 @@ public sealed record CreateUserRequest(
 {
     public IEnumerable<ValidationResult> Validate(ValidationContext validationContext)
     {
-        if (string.IsNullOrWhiteSpace(FirstName))
-        {
-            yield return new ValidationResult("First name is required.", [nameof(FirstName)]);
-        }
-
-        if (string.IsNullOrWhiteSpace(LastName))
-        {
-            yield return new ValidationResult("Last name is required.", [nameof(LastName)]);
-        }
-
         if (!string.IsNullOrEmpty(Password) && !PasswordPolicy.MeetsComplexity(Password))
         {
             yield return new ValidationResult(PasswordPolicy.ComplexityErrorMessage, [nameof(Password)]);
@@ -38,21 +28,7 @@ public sealed record UpdateUserRequest(
     [Required, StringLength(100, MinimumLength = 1)]
     string FirstName,
     [Required, StringLength(100, MinimumLength = 1)]
-    string LastName) : IValidatableObject
-{
-    public IEnumerable<ValidationResult> Validate(ValidationContext validationContext)
-    {
-        if (string.IsNullOrWhiteSpace(FirstName))
-        {
-            yield return new ValidationResult("First name is required.", [nameof(FirstName)]);
-        }
-
-        if (string.IsNullOrWhiteSpace(LastName))
-        {
-            yield return new ValidationResult("Last name is required.", [nameof(LastName)]);
-        }
-    }
-}
+    string LastName);
 
 public sealed record ChangePasswordRequest(
     [StringLength(128)]

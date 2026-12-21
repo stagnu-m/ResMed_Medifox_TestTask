@@ -5,13 +5,13 @@ import { AuthService } from './auth.service';
 export const authGuard: CanActivateFn = () => {
   const auth = inject(AuthService);
   const router = inject(Router);
-  return auth.isAuthenticated() ? true : router.createUrlTree(['/login']);
+  return auth.getToken() !== null ? true : router.createUrlTree(['/login']);
 };
 
 export const adminGuard: CanActivateFn = () => {
   const auth = inject(AuthService);
   const router = inject(Router);
-  if (!auth.isAuthenticated()) {
+  if (auth.getToken() === null) {
     return router.createUrlTree(['/login']);
   }
   return auth.isAdmin() ? true : router.createUrlTree(['/profile']);
@@ -20,7 +20,7 @@ export const adminGuard: CanActivateFn = () => {
 export const guestGuard: CanActivateFn = () => {
   const auth = inject(AuthService);
   const router = inject(Router);
-  if (!auth.isAuthenticated()) {
+  if (auth.getToken() === null) {
     return true;
   }
   return router.createUrlTree([auth.isAdmin() ? '/users' : '/profile']);

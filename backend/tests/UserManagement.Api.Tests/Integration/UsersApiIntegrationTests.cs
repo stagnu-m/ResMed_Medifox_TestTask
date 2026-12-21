@@ -576,6 +576,74 @@ public sealed class UsersApiIntegrationTests
         Assert.Equal(HttpStatusCode.Unauthorized, demoLogin.StatusCode);
     }
 
+    [Theory]
+    [InlineData("expired")]
+    [InlineData("wrong_signature")]
+    [InlineData("wrong_issuer")]
+    [InlineData("wrong_audience")]
+    [InlineData("alg_none")]
+    [InlineData("unknown_sub")]
+    public async Task InvalidJwtTokens_Return401Unauthorized(string scenario)
+    {
+        await using var factory = new ApiWebApplicationFactory();
+        using var client = factory.CreateClient();
+
+        var userAuth = await LoginAsync(client, DbInitializer.DemoUserEmail, DbInitializer.DemoUserPassword);
+        var parsed = new JwtSecurityTokenHandler().ReadJwtToken(userAuth.AccessToken);
+        var sstamp = parsed.Claims.Single(c => c.Type == "sstamp").Value;
+
+        const string validKey = "integration-test-signing-key-at-least-32-bytes!";
+        const string wrongKey = "completely-different-signing-key-at-least-32-bytes!";
+
+        var sub = scenario == "unknown_sub" ? Guid.NewGuid().ToString() : userAuth.User.Id.ToString();
+        var issuer = scenario == "wrong_issuer" ? "Wrong.Issuer" : "UserManagement.Api";
+        var audience = scenario == "wrong_audience" ? "Wrong.Audience" : "UserManagement.Client";
+        var notBefore = scenario == "expired" ? DateTime.UtcNow.AddHours(-2) : DateTime.UtcNow.AddMinutes(-1);
+        var expires = scenario == "expired" ? DateTime.UtcNow.AddMinutes(-5) : DateTime.UtcNow.AddMinutes(30);
+        var signingKey = scenario == "wrong_signature" ? wrongKey : validKey;
+
+        string badToken;
+        if (scenario == "alg_none")
+        {
+            var header = Base64UrlEncoder.Encode("""{"alg":"none","typ":"JWT"}""");
+            var payload = Base64UrlEncoder.Encode(JsonSerializer.Serialize(new
+            {
+                sub,
+                role = "User",
+                sstamp,
+                jti = Guid.NewGuid().ToString(),
+                iss = issuer,
+                aud = audience,
+                nbf = DateTimeOffset.UtcNow.AddMinutes(-1).ToUnixTimeSeconds(),
+                exp = DateTimeOffset.UtcNow.AddMinutes(30).ToUnixTimeSeconds()
+            }));
+            badToken = $"{header}.{payload}.";
+        }
+        else
+        {
+            var jwt = new JwtSecurityToken(
+                issuer: issuer,
+                audience: audience,
+                claims:
+                [
+                    new Claim(JwtRegisteredClaimNames.Sub, sub),
+                    new Claim("role", "User"),
+                    new Claim("sstamp", sstamp),
+                    new Claim(JwtRegisteredClaimNames.Jti, Guid.NewGuid().ToString())
+                ],
+                notBefore: notBefore,
+                expires: expires,
+                signingCredentials: new SigningCredentials(
+                    new SymmetricSecurityKey(Encoding.UTF8.GetBytes(signingKey)),
+                    SecurityAlgorithms.HmacSha256));
+            badToken = new JwtSecurityTokenHandler().WriteToken(jwt);
+        }
+
+        SetBearer(client, badToken);
+        var response = await client.GetAsync($"/api/users/{userAuth.User.Id}");
+        Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+    }
+
     private static async Task<AuthResponse> LoginAsync(HttpClient client, string email, string password)
     {
         var response = await client.PostAsJsonAsync("/api/auth/login", new LoginRequest(email, password));
