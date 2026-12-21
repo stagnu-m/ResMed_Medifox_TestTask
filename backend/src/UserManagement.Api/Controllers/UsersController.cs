@@ -28,24 +28,8 @@ public sealed class UsersController(IUserService userService) : ControllerBase
         [FromBody] CreateUserRequest request,
         CancellationToken ct)
     {
-        var caller = User.ToCallerContext();
-        var result = await userService.CreateAsync(request, caller, ct);
-
-        if (!result.IsSuccess)
-        {
-            return this.ToProblemResult(result);
-        }
-
-        var outcome = result.Value!;
-        if (outcome.IsAnonymousAccepted)
-        {
-            return Accepted(new CreateUserAcceptedResponse(outcome.AcceptedMessage!));
-        }
-
-        return CreatedAtAction(
-            nameof(GetById),
-            new { id = outcome.CreatedUser!.Id },
-            outcome.CreatedUser);
+        var result = await userService.CreateAsync(request, User.ToCallerContext(), ct);
+        return this.ToCreateUserResult(result, nameof(GetById));
     }
 
     /// <summary>
