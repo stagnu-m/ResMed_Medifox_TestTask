@@ -36,6 +36,7 @@ public sealed class JwtTokenService : IJwtTokenService
         [
             new(JwtRegisteredClaimNames.Sub, user.Id.ToString()),
             new("role", user.Role.ToString()),
+            new("sstamp", user.SecurityStamp.ToString()),
             new(JwtRegisteredClaimNames.Jti, Guid.NewGuid().ToString())
         ];
 

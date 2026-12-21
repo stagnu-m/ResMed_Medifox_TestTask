@@ -1,6 +1,7 @@
 using Microsoft.AspNetCore.Identity;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using UserManagement.Api.Common;
 using UserManagement.Api.Contracts;
@@ -38,7 +39,12 @@ public sealed class AuthServiceTests : IAsyncLifetime
             ExpirationMinutes = 60
         }));
 
-        _authService = new AuthService(_db, _passwordHasher, jwtService, Options.Create(new ApiMessageOptions()));
+        _authService = new AuthService(
+            _db,
+            _passwordHasher,
+            jwtService,
+            Options.Create(new ApiMessageOptions()),
+            NullLogger<AuthService>.Instance);
     }
 
     public async Task DisposeAsync()
@@ -119,7 +125,12 @@ public sealed class AuthServiceTests : IAsyncLifetime
             InvalidCredentials = "Custom login failure message."
         });
 
-        var service = new AuthService(_db, _passwordHasher, jwtService, customMessages);
+        var service = new AuthService(
+            _db,
+            _passwordHasher,
+            jwtService,
+            customMessages,
+            NullLogger<AuthService>.Instance);
         var result = await service.LoginAsync(new LoginRequest("nobody@example.com", "Wrong!Password2026#"));
 
         Assert.Equal(ServiceErrorKind.Unauthorized, result.ErrorKind);

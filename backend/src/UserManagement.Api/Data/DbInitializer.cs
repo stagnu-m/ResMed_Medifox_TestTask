@@ -1,4 +1,5 @@
 using Microsoft.AspNetCore.Identity;
+using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using UserManagement.Api.Domain;
 
@@ -17,6 +18,7 @@ public static class DbInitializer
         bool seedDemoUsers,
         CancellationToken ct = default)
     {
+        EnsureSqliteDirectoryExists(db.Database.GetConnectionString());
         await db.Database.MigrateAsync(ct);
 
         if (!seedDemoUsers)
@@ -57,7 +59,7 @@ public static class DbInitializer
         UserRole role,
         CancellationToken ct)
     {
-        var normalizedEmail = email.Trim().ToLowerInvariant();
+        var normalizedEmail = User.NormalizeEmail(email);
         if (await db.Users.AnyAsync(u => u.Email == normalizedEmail, ct))
         {
             return;
@@ -76,5 +78,25 @@ public static class DbInitializer
         };
         user.PasswordHash = passwordHasher.HashPassword(user, password);
         db.Users.Add(user);
+    }
+
+    private static void EnsureSqliteDirectoryExists(string? connectionString)
+    {
+        if (string.IsNullOrWhiteSpace(connectionString))
+        {
+            return;
+        }
+
+        var csb = new SqliteConnectionStringBuilder(connectionString);
+        if (string.IsNullOrWhiteSpace(csb.DataSource) || csb.DataSource == ":memory:")
+        {
+            return;
+        }
+
+        var directory = Path.GetDirectoryName(csb.DataSource);
+        if (!string.IsNullOrWhiteSpace(directory))
+        {
+            Directory.CreateDirectory(directory);
+        }
     }
 }

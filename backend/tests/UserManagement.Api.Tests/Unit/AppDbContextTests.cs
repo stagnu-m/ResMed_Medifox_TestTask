@@ -42,6 +42,7 @@ public sealed class AppDbContextTests
         Assert.Equal("Smith", loaded.LastName);
         Assert.Equal(UserRole.User, loaded.Role);
         Assert.True(loaded.IsActive);
+        Assert.NotEqual(Guid.Empty, loaded.SecurityStamp);
         Assert.Null(loaded.DeactivatedAtUtc);
     }
 
@@ -89,9 +90,9 @@ public sealed class AppDbContextTests
     [Fact]
     public async Task SeedDummyUsersSqlScript_IsIdempotent_HasValidPasswordHash_AndRollsBackCleanly()
     {
-        var migrationsDir = FindMigrationsDirectory();
-        var upSql = await File.ReadAllTextAsync(Path.Combine(migrationsDir, "002_SeedDummyUsers.sql"));
-        var downSql = await File.ReadAllTextAsync(Path.Combine(migrationsDir, "002_SeedDummyUsers.down.sql"));
+        var seedsDir = FindSeedsDirectory();
+        var upSql = await File.ReadAllTextAsync(Path.Combine(seedsDir, "SeedDummyUsers.sql"));
+        var downSql = await File.ReadAllTextAsync(Path.Combine(seedsDir, "SeedDummyUsers.down.sql"));
 
         await using var connection = new SqliteConnection("Data Source=:memory:");
         await connection.OpenAsync();
@@ -117,6 +118,7 @@ public sealed class AppDbContextTests
         Assert.Equal(45, users.Count(u => u.Role == UserRole.User));
         Assert.Equal(40, users.Count(u => u.IsActive));
         Assert.Equal(10, users.Count(u => !u.IsActive && u.DeactivatedAtUtc.HasValue));
+        Assert.All(users, u => Assert.NotEqual(Guid.Empty, u.SecurityStamp));
         Assert.Equal("greta.schulz@demo.medifox.local", users[0].Email);
         Assert.Equal("anna.mueller@demo.medifox.local", users[^1].Email);
 
@@ -130,19 +132,19 @@ public sealed class AppDbContextTests
         Assert.Equal(0, await db.Users.CountAsync());
     }
 
-    private static string FindMigrationsDirectory()
+    private static string FindSeedsDirectory()
     {
         var dir = new DirectoryInfo(AppContext.BaseDirectory);
         while (dir is not null)
         {
-            var candidate = Path.Combine(dir.FullName, "migrations");
-            if (File.Exists(Path.Combine(candidate, "002_SeedDummyUsers.sql")))
+            var candidate = Path.Combine(dir.FullName, "seeds");
+            if (File.Exists(Path.Combine(candidate, "SeedDummyUsers.sql")))
             {
                 return candidate;
             }
             dir = dir.Parent;
         }
 
-        throw new DirectoryNotFoundException("Could not locate backend/migrations directory.");
+        throw new DirectoryNotFoundException("Could not locate backend/seeds directory.");
     }
 }

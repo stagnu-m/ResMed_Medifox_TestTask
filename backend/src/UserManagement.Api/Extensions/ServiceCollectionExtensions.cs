@@ -3,7 +3,6 @@ using System.Text;
 using System.Threading.RateLimiting;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Identity;
-using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
 using Microsoft.IdentityModel.Tokens;
@@ -28,7 +27,6 @@ public static class ServiceCollectionExtensions
             var connectionString = configuration.GetConnectionString("DefaultConnection")
                 ?? "Data Source=App_Data/usermanagement.db";
 
-            EnsureSqliteDirectoryExists(connectionString);
             options.UseSqlite(connectionString);
         });
 
@@ -64,6 +62,7 @@ public static class ServiceCollectionExtensions
                     ValidAudience = jwtOptions.Audience,
                     ValidateIssuerSigningKey = true,
                     IssuerSigningKey = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(jwtOptions.SigningKey)),
+                    ValidAlgorithms = [SecurityAlgorithms.HmacSha256],
                     ValidateLifetime = true,
                     ClockSkew = TimeSpan.FromSeconds(30),
                     NameClaimType = "sub",
@@ -74,22 +73,27 @@ public static class ServiceCollectionExtensions
                     OnTokenValidated = async context =>
                     {
                         var sub = context.Principal?.FindFirst("sub")?.Value;
-                        if (!Guid.TryParse(sub, out var userId))
+                        var roleClaim = context.Principal?.FindFirst("role")?.Value;
+                        var stampClaim = context.Principal?.FindFirst("sstamp")?.Value;
+                        if (!Guid.TryParse(sub, out var userId) || !Guid.TryParse(stampClaim, out var tokenStamp))
                         {
-                            context.Fail("Invalid subject claim.");
+                            context.Fail("Invalid token claims.");
                             return;
                         }
 
                         var db = context.HttpContext.RequestServices.GetRequiredService<AppDbContext>();
-                        var isActive = await db.Users
+                        var row = await db.Users
                             .AsNoTracking()
                             .Where(u => u.Id == userId)
-                            .Select(u => (bool?)u.IsActive)
+                            .Select(u => new { u.IsActive, u.SecurityStamp, u.Role })
                             .SingleOrDefaultAsync(context.HttpContext.RequestAborted);
 
-                        if (isActive != true)
+                        if (row is null
+                            || !row.IsActive
+                            || row.SecurityStamp != tokenStamp
+                            || !string.Equals(row.Role.ToString(), roleClaim, StringComparison.Ordinal))
                         {
-                            context.Fail("Account is deactivated or no longer exists.");
+                            context.Fail("Token has been revoked or is no longer valid.");
                         }
                     }
                 };
@@ -242,20 +246,5 @@ public static class ServiceCollectionExtensions
         });
 
         return services;
-    }
-
-    private static void EnsureSqliteDirectoryExists(string connectionString)
-    {
-        var csb = new SqliteConnectionStringBuilder(connectionString);
-        if (string.IsNullOrWhiteSpace(csb.DataSource) || csb.DataSource == ":memory:")
-        {
-            return;
-        }
-
-        var directory = Path.GetDirectoryName(csb.DataSource);
-        if (!string.IsNullOrWhiteSpace(directory))
-        {
-            Directory.CreateDirectory(directory);
-        }
     }
 }

@@ -12,7 +12,8 @@ public sealed class AuthService(
     AppDbContext db,
     IPasswordHasher<User> passwordHasher,
     IJwtTokenService jwtTokenService,
-    IOptions<ApiMessageOptions> messageOptions) : IAuthService
+    IOptions<ApiMessageOptions> messageOptions,
+    ILogger<AuthService> logger) : IAuthService
 {
     private readonly ApiMessageOptions _messages = messageOptions.Value;
 
@@ -24,12 +25,14 @@ public sealed class AuthService(
         if (user is null || !user.IsActive)
         {
             PasswordTimingGuard.SimulateVerify(passwordHasher, request.Password);
+            logger.LogWarning("SecurityAudit: LoginFailed Reason={Reason}", user is null ? "UnknownAccount" : "InactiveAccount");
             return ServiceResult<AuthResponse>.Fail(ServiceErrorKind.Unauthorized, _messages.InvalidCredentials);
         }
 
         var verification = passwordHasher.VerifyHashedPassword(user, user.PasswordHash, request.Password);
         if (verification == PasswordVerificationResult.Failed)
         {
+            logger.LogWarning("SecurityAudit: LoginFailed UserId={UserId} Reason=InvalidPassword", user.Id);
             return ServiceResult<AuthResponse>.Fail(ServiceErrorKind.Unauthorized, _messages.InvalidCredentials);
         }
 
@@ -40,6 +43,7 @@ public sealed class AuthService(
         }
 
         var (token, expiresAtUtc) = jwtTokenService.CreateToken(user);
+        logger.LogInformation("SecurityAudit: LoginSucceeded UserId={UserId} Role={Role}", user.Id, user.Role);
         return ServiceResult<AuthResponse>.Success(
             new AuthResponse(token, expiresAtUtc, UserResponse.FromEntity(user)));
     }

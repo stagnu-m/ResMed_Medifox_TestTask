@@ -2,9 +2,13 @@ using System.IdentityModel.Tokens.Jwt;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
+using System.Security.Claims;
 using System.Text;
 using System.Text.Json;
+using Microsoft.AspNetCore.Hosting;
 using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.Options;
+using Microsoft.IdentityModel.Tokens;
 using UserManagement.Api.Contracts;
 using UserManagement.Api.Data;
 using UserManagement.Api.Domain;
@@ -248,7 +252,8 @@ public sealed class UsersApiIntegrationTests
         Assert.True(paths.TryGetProperty("/api/users/{id}", out var userByIdPath));
         Assert.True(userByIdPath.TryGetProperty("put", out _));
         Assert.True(paths.TryGetProperty("/api/users/{id}/password", out var passwordPath));
-        Assert.True(passwordPath.TryGetProperty("put", out _));
+        Assert.True(passwordPath.TryGetProperty("put", out var passwordPut));
+        Assert.True(passwordPut.GetProperty("responses").TryGetProperty("429", out _));
 
         Assert.True(root.TryGetProperty("components", out var components));
         Assert.True(components.TryGetProperty("securitySchemes", out var schemes));
@@ -433,6 +438,142 @@ public sealed class UsersApiIntegrationTests
         Assert.Equal(HttpStatusCode.TooManyRequests, reg3.StatusCode);
         Assert.Equal("application/problem+json", reg3.Content.Headers.ContentType?.MediaType);
         Assert.True(reg3.Headers.Contains("Retry-After"));
+
+        // Password change also enforces rate limiting on its own bucket.
+        await using var pwdFactory = new ApiWebApplicationFactory();
+        await using var pwdLimited = pwdFactory.WithWebHostBuilder(builder =>
+            builder.ConfigureAppConfiguration((_, config) =>
+                config.AddInMemoryCollection(new Dictionary<string, string?>
+                {
+                    ["RateLimiting:AuthPermitLimit"] = "2",
+                    ["RateLimiting:AuthWindowSeconds"] = "60"
+                })));
+        using var pwdClient = pwdLimited.CreateClient();
+        var userAuth = await LoginAsync(pwdClient, DbInitializer.DemoUserEmail, DbInitializer.DemoUserPassword);
+        SetBearer(pwdClient, userAuth.AccessToken);
+
+        var wrongChange = new ChangePasswordRequest("Wrong!Current2026#", "BrandNew!Pass2026#");
+        var pwd1 = await pwdClient.PutAsJsonAsync($"/api/users/{userAuth.User.Id}/password", wrongChange);
+        var pwd2 = await pwdClient.PutAsJsonAsync($"/api/users/{userAuth.User.Id}/password", wrongChange);
+        var pwd3 = await pwdClient.PutAsJsonAsync($"/api/users/{userAuth.User.Id}/password", wrongChange);
+
+        Assert.Equal(HttpStatusCode.BadRequest, pwd1.StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, pwd2.StatusCode);
+        Assert.Equal(HttpStatusCode.TooManyRequests, pwd3.StatusCode);
+        Assert.Equal("application/problem+json", pwd3.Content.Headers.ContentType?.MediaType);
+        Assert.True(pwd3.Headers.Contains("Retry-After"));
+    }
+
+    [Fact]
+    public async Task PasswordChangeResetAndSelfDeactivate_ImmediatelyRevokeJwt_AndRejectForgedAdminRole()
+    {
+        await using var factory = new ApiWebApplicationFactory();
+        using var client = factory.CreateClient();
+
+        var adminAuth = await LoginAsync(client, DbInitializer.DemoAdminEmail, DbInitializer.DemoAdminPassword);
+        var userAuth = await LoginAsync(client, DbInitializer.DemoUserEmail, DbInitializer.DemoUserPassword);
+
+        // 1. Self password change immediately revokes the previous JWT via SecurityStamp rotation.
+        SetBearer(client, userAuth.AccessToken);
+        const string newPass = "UserChanged!Pass2026#";
+        var selfChangeRes = await client.PutAsJsonAsync(
+            $"/api/users/{userAuth.User.Id}/password",
+            new ChangePasswordRequest(DbInitializer.DemoUserPassword, newPass));
+        Assert.Equal(HttpStatusCode.NoContent, selfChangeRes.StatusCode);
+
+        var afterSelfChange = await client.GetAsync($"/api/users/{userAuth.User.Id}");
+        Assert.Equal(HttpStatusCode.Unauthorized, afterSelfChange.StatusCode);
+
+        // 2. Re-login with new password succeeds; Admin reset then immediately revokes that token too.
+        client.DefaultRequestHeaders.Authorization = null;
+        var freshUserAuth = await LoginAsync(client, DbInitializer.DemoUserEmail, newPass);
+
+        SetBearer(client, adminAuth.AccessToken);
+        const string adminResetPass = "AdminReset!Pass2026#";
+        var adminResetRes = await client.PutAsJsonAsync(
+            $"/api/users/{userAuth.User.Id}/password",
+            new ChangePasswordRequest(null, adminResetPass));
+        Assert.Equal(HttpStatusCode.NoContent, adminResetRes.StatusCode);
+
+        SetBearer(client, freshUserAuth.AccessToken);
+        var afterAdminReset = await client.GetAsync($"/api/users/{userAuth.User.Id}");
+        Assert.Equal(HttpStatusCode.Unauthorized, afterAdminReset.StatusCode);
+
+        // 3. Forged token claiming role=Admin for a regular user's sub+sstamp is rejected by DB role verification.
+        client.DefaultRequestHeaders.Authorization = null;
+        var postResetAuth = await LoginAsync(client, DbInitializer.DemoUserEmail, adminResetPass);
+        var parsedUserJwt = new JwtSecurityTokenHandler().ReadJwtToken(postResetAuth.AccessToken);
+        var sstamp = parsedUserJwt.Claims.Single(c => c.Type == "sstamp").Value;
+        var forgedAdminJwt = new JwtSecurityTokenHandler().WriteToken(new JwtSecurityToken(
+            issuer: "UserManagement.Api",
+            audience: "UserManagement.Client",
+            claims:
+            [
+                new Claim(JwtRegisteredClaimNames.Sub, postResetAuth.User.Id.ToString()),
+                new Claim("role", "Admin"),
+                new Claim("sstamp", sstamp),
+                new Claim(JwtRegisteredClaimNames.Jti, Guid.NewGuid().ToString())
+            ],
+            notBefore: DateTime.UtcNow.AddMinutes(-1),
+            expires: DateTime.UtcNow.AddMinutes(30),
+            signingCredentials: new SigningCredentials(
+                new SymmetricSecurityKey(Encoding.UTF8.GetBytes("integration-test-signing-key-at-least-32-bytes!")),
+                SecurityAlgorithms.HmacSha256)));
+
+        SetBearer(client, forgedAdminJwt);
+        var forgedListRes = await client.GetAsync("/api/users");
+        Assert.Equal(HttpStatusCode.Unauthorized, forgedListRes.StatusCode);
+
+        // 4. Self-deactivation immediately revokes the user's active JWT as well.
+        SetBearer(client, postResetAuth.AccessToken);
+        var selfDeactivateRes = await client.DeleteAsync($"/api/users/{postResetAuth.User.Id}");
+        Assert.Equal(HttpStatusCode.NoContent, selfDeactivateRes.StatusCode);
+
+        var afterSelfDeactivate = await client.GetAsync($"/api/users/{postResetAuth.User.Id}");
+        Assert.Equal(HttpStatusCode.Unauthorized, afterSelfDeactivate.StatusCode);
+    }
+
+    [Fact]
+    public async Task ProductionEnvironment_FailsWithoutSigningKey_HidesSwagger_AndSkipsDemoSeeding()
+    {
+        await using var missingKeyFactory = new ApiWebApplicationFactory();
+        await using var prodMissingKey = missingKeyFactory.WithWebHostBuilder(builder =>
+        {
+            builder.UseEnvironment("Production");
+            builder.ConfigureAppConfiguration((_, config) =>
+                config.AddInMemoryCollection(new Dictionary<string, string?>
+                {
+                    ["Jwt:SigningKey"] = "",
+                    ["SeedDemoUsers"] = "false",
+                    ["EnableSwagger"] = "false"
+                }));
+        });
+
+        Assert.Throws<OptionsValidationException>(() => prodMissingKey.CreateClient());
+
+        await using var validProdFactory = new ApiWebApplicationFactory();
+        await using var prodValid = validProdFactory.WithWebHostBuilder(builder =>
+        {
+            builder.UseEnvironment("Production");
+            builder.ConfigureAppConfiguration((_, config) =>
+                config.AddInMemoryCollection(new Dictionary<string, string?>
+                {
+                    ["Jwt:SigningKey"] = "production-smoke-test-signing-key-at-least-32-bytes!",
+                    ["SeedDemoUsers"] = "false",
+                    ["EnableSwagger"] = "false"
+                }));
+        });
+
+        using var client = prodValid.CreateClient();
+        var swaggerJson = await client.GetAsync("/swagger/v1/swagger.json");
+        var rootRes = await client.GetAsync("/");
+        var demoLogin = await client.PostAsJsonAsync(
+            "/api/auth/login",
+            new LoginRequest(DbInitializer.DemoAdminEmail, DbInitializer.DemoAdminPassword));
+
+        Assert.Equal(HttpStatusCode.NotFound, swaggerJson.StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, rootRes.StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, demoLogin.StatusCode);
     }
 
     private static async Task<AuthResponse> LoginAsync(HttpClient client, string email, string password)

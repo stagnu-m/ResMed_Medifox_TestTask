@@ -57,6 +57,7 @@ public sealed class JwtTokenServiceTests
 
         Assert.Equal(user.Id.ToString(), principal.FindFirst("sub")?.Value);
         Assert.Equal("Admin", principal.FindFirst("role")?.Value);
+        Assert.Equal(user.SecurityStamp.ToString(), principal.FindFirst("sstamp")?.Value);
         Assert.False(string.IsNullOrWhiteSpace(jwt.Id));
         Assert.DoesNotContain(jwt.Claims, c => c.Type is "email" or "unique_name" or "given_name" or "family_name");
     }

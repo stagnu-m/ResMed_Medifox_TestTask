@@ -24,7 +24,7 @@ Ein sauber strukturiertes, sicheres und gut testbares User-Management-MVP auf Ba
 
 ### Voraussetzungen
 - [.NET 10 SDK](https://dotnet.microsoft.com/) (`net10.0`)
-- [Node.js 22+](https://nodejs.org/) & npm (nur erforderlich, falls das Angular-Frontend gestartet werden soll)
+- [Node.js `22.22.3+` (oder `24.15+`)](https://nodejs.org/) & npm (nur erforderlich, falls das Angular-22-Frontend lokal gestartet werden soll)
 - Optional: Docker / Docker Compose
 
 ### 1. Backend-API starten (ohne externe Abhängigkeiten)
@@ -59,7 +59,7 @@ Beim Start im `Development`-Modus führt die API automatisch folgende Schritte a
 dotnet test backend/UserManagement.sln
 ```
 
-Führt 37 automatisierte Unit- und `WebApplicationFactory`-Integrationstests aus (Passwort-Hashing, JWT-Claim-Hygiene, sofortige JWT-Revokation bei Deaktivierung, Rate Limiting `429` + `Retry-After`, RBAC `401`/`403`, Schutz gegen E-Mail-Enumeration `202`, SQL-Injection-Sicherheit bei Sonderzeichen im Passwort, strikte Enum-Validierung, Profil-Updates & Passwortwechsel, überlaufsichere Paginierung/Filterung, Soft Delete, Validierung mit RFC-9457-`ProblemDetails`, konfigurierbare API-Meldungen, Verifizierung des optionalen SQL-Seeds und OpenAPI-Generierung).
+Führt 41 automatisierte Unit- und `WebApplicationFactory`-Integrationstests aus (Passwort-Hashing, JWT-Claim-Hygiene & `HmacSha256`-Algorithmus-Pinning, sofortige JWT-Revokation bei Deaktivierung/Passwortwechsel/-Reset sowie Abweisung gefälschter Rollen über `SecurityStamp` + DB-`Role`-Prüfung, Rate Limiting `429` + `Retry-After`, RBAC `401`/`403`, Admin-vs-Admin- & Letzter-Admin-Schutz, Anti-Enumeration `202`, SQL-Injection-Sicherheit bei Sonderzeichen im Passwort, strikte Enum-Validierung, Profil-Updates & Passwortwechsel, überlaufsichere Paginierung inkl. `page=2`/Filterung, Soft Delete, Validierung mit RFC-9457-`ProblemDetails`, Production-Smoke-Checks, konfigurierbare API-Meldungen, Verifizierung des optionalen SQL-Seeds und OpenAPI-Generierung).
 
 ### 3. Minimales Angular-Frontend starten (optional)
 
@@ -72,25 +72,29 @@ npm --prefix frontend start
 
 Anschließend **`http://localhost:4200`** öffnen. Der Entwicklungsserver leitet `/api/*` über [`frontend/proxy.conf.json`](../frontend/proxy.conf.json) direkt an `http://localhost:5080` weiter (keine CORS-Probleme; zusätzlich ist CORS für `http://localhost:4200` im `Development`-Modus aktiviert).
 
-### 4. Start via Docker Compose (optional)
+### 4. Start via Docker Compose (optional — Einzeiler)
+
+`devops/docker-compose.yml` startet die API im **`Production`**-Modus ohne eingecheckten Signaturschlüssel (`JWT_SIGNING_KEY` wird beim Start zwingend verlangt) sowie mit expliziten Evaluations-Flags (`EnableSwagger`/`SeedDemoUsers`):
 
 ```bash
-docker compose -f devops/docker-compose.yml up --build
+JWT_SIGNING_KEY="$(openssl rand -base64 48)" docker compose -f devops/docker-compose.yml up --build
 ```
 
-Startet sowohl **API & Swagger UI** unter **`http://localhost:5080/swagger`** (mit persistentem SQLite-Volume `usermanagement_data`) als auch das **Angular-Frontend** (über Nginx mit `/api`-Proxy) unter **`http://localhost:4200`**.
+*(Alternativ [`devops/.env.example`](../devops/.env.example) nach `devops/.env` kopieren.)*
+
+Startet sowohl **API & Swagger UI** unter **`http://localhost:5080/swagger`** (mit persistentem SQLite-Volume `usermanagement_data`) als auch das **Angular-Frontend** (über Nginx mit `/api`-Proxy und `CSP`/`nosniff`/`X-Frame-Options`-Headern) unter **`http://localhost:4200`**.
 
 ### 5. 50 Dummy-Benutzer für Suche & Paginierung einspielen (optional)
 
-Eine optionale SQL-Migration ([`backend/migrations/002_SeedDummyUsers.sql`](../backend/migrations/002_SeedDummyUsers.sql)) legt **50 realistische Dummy-Benutzer** an (`*@demo.medifox.local` – 5 `Admin` / 45 `User`, 40 aktiv / 10 deaktiviert, gemeinsames Testpasswort **`Dummy!Medifox2026#`**), ohne automatisierte Tests oder Produktionsdatenbanken zu beeinflussen.
+Ein optionales Entwicklungs-Seed-Skript ([`backend/seeds/SeedDummyUsers.sql`](../backend/seeds/SeedDummyUsers.sql) – bewusst getrennt von den EF-Schema-Migrationen in `backend/migrations/`) legt **50 realistische Dummy-Benutzer** an (`*@demo.medifox.local` – 5 `Admin` / 45 `User`, 40 aktiv / 10 deaktiviert, gemeinsames Testpasswort **`Dummy!Medifox2026#`**), ohne automatisierte Tests oder Produktionsmigrationen zu beeinflussen.
 
-1. **API einmalig starten** (damit `InitialCreate` die SQLite-Datenbank und die 2 Demo-Konten anlegt):
+1. **API einmalig starten** (damit die EF-Migrationen die SQLite-Datenbank und die 2 Demo-Konten anlegen):
    ```bash
    dotnet run --project backend/src/UserManagement.Api
    ```
 2. **50-Benutzer-Seed-Skript anwenden** (idempotent – mehrfach ausführbar):
    ```bash
-   sqlite3 backend/src/UserManagement.Api/App_Data/usermanagement.db < backend/migrations/002_SeedDummyUsers.sql
+   sqlite3 backend/src/UserManagement.Api/App_Data/usermanagement.db < backend/seeds/SeedDummyUsers.sql
    ```
 3. **Anzahl prüfen** (`52` Benutzer insgesamt = 2 Demo + 50 Dummy):
    ```bash
@@ -104,7 +108,7 @@ Eine optionale SQL-Migration ([`backend/migrations/002_SeedDummyUsers.sql`](../b
    - `GET /api/users?isActive=false` → 10 deaktivierte Dummy-Konten
 5. **Bei Bedarf sauber zurückrollen** (entfernt ausschließlich `@demo.medifox.local`-Konten):
    ```bash
-   sqlite3 backend/src/UserManagement.Api/App_Data/usermanagement.db < backend/migrations/002_SeedDummyUsers.down.sql
+   sqlite3 backend/src/UserManagement.Api/App_Data/usermanagement.db < backend/seeds/SeedDummyUsers.down.sql
    ```
 
 ### 6. Sauberes Abgabe-ZIP erstellen
@@ -124,21 +128,23 @@ Basis-URL: `http://localhost:5080` · Fehlerformat: RFC 9457 `application/proble
 | Methode & Route | Berechtigung | Verhalten & Statuscodes |
 |---|---|---|
 | `POST /api/auth/login` | Anonym | Prüft Zugangsdaten und Aktiv-Status. Rate-Limiting pro IP (`RateLimiting:AuthPermitLimit`, Standard `10`/Min. → `429 Too Many Requests` + `Retry-After`). Liefert `200 OK` (`AuthResponse`) oder eine identische generische `401 Unauthorized`-Antwort (mit Dummy-PBKDF2-Prüfung zur Laufzeitangleichung). |
-| `POST /api/users` | Anonym (nur `User`) oder `Admin` (beliebige Rolle) | Rate-Limiting pro IP (`10`/Min. → `429` + `Retry-After`).<br>**Anonym:** Liefert stets `202 Accepted` mit generischer Meldung – sowohl bei neuer als auch bei bereits existierender E-Mail (verhindert E-Mail-Enumeration). Anforderung der Rolle `Admin` liefert `403 Forbidden`.<br>**Admin:** Liefert `201 Created` (inkl. `Location`-Header) bzw. `409 Conflict` bei doppelter E-Mail.<br>**Angemeldeter regulärer `User`:** `403 Forbidden`. |
+| `POST /api/users` | Anonym (nur `User`) oder `Admin` (beliebige Rolle) | Rate-Limiting pro IP (`10`/Min. → `429` + `Retry-After`).<br>**Anonym:** Liefert stets `202 Accepted` mit generischer Meldung, sodass die Registrierungsantwort selbst keine Existenz preisgibt (vollständiger Schutz gegen Enumeration & Squatting erfordert die unter „Ausgelassene Punkte“ beschriebene E-Mail-Verifizierung). Anforderung der Rolle `Admin` liefert `403 Forbidden`.<br>**Admin:** Liefert `201 Created` (inkl. `Location`-Header) bzw. `409 Conflict` bei doppelter E-Mail.<br>**Angemeldeter regulärer `User`:** `403 Forbidden`. |
 | `GET /api/users/{id}` | Authentifiziert (`Admin` oder `sub == id`) | Liefert `200 OK` (`UserResponse`). Reguläre Benutzer erhalten bei fremden IDs **und** bei nicht existierenden GUIDs bereits *vor* der Datenbankabfrage `403 Forbidden` (verhindert IDOR und GUID-Enumeration). Admins erhalten `404 Not Found` für unbekannte IDs. |
 | `GET /api/users` | Nur `Admin` | Paginierte Benutzerliste (`1 <= page <= 10000`, `1 <= pageSize <= 100`, überlaufsicherer `long`-Offset-Kurzschluss) mit optionalen Filtern `search` (Vorname, Nachname, E-Mail), `role` und `isActive`. Deterministisch sortiert nach `CreatedAtUtc` absteigend. Liefert `401` (anonym), `403` (regulärer Benutzer) bzw. `400` bei ungültigen Paginierungsparametern. |
 | `PUT /api/users/{id}` | Authentifiziert (`Admin` oder `sub == id`) | Aktualisiert `firstName` und `lastName` (schmales DTO verhindert Over-Posting von `role`/`isActive`). Liefert `200 OK` (`UserResponse`), `400`, `401`, `403` (vor DB-Abfrage für Nicht-Admins) oder `404`. |
-| `PUT /api/users/{id}/password` | Authentifiziert (`Admin` oder `sub == id`) | Ändert bzw. setzt das Passwort neu (inkl. 16–128-Zeichen-Komplexitätsprüfung). Beim eigenen Passwortwechsel muss `currentPassword` verifiziert und ein abweichendes neues Passwort gewählt werden; Admins können das Passwort anderer Benutzer direkt neu setzen. Liefert `204 No Content`, `400`, `401`, `403` oder `404`. |
-| `DELETE /api/users/{id}` | Authentifiziert (`Admin` oder regulärer `User` für `sub == id`) | Soft Delete / Deaktivierung (`IsActive = false`, `DeactivatedAtUtc = UtcNow`, Antwort `204 No Content`). Deaktivierte Konten können sich nicht mehr anmelden und bereits ausgestellte JWTs werden bei Folgeaufrufen sofort abgelehnt (`401`). Reguläre Benutzer können sich selbst deaktivieren (`403` bei fremden IDs). Admins erhalten `409 Conflict` beim Versuch, sich selbst zu deaktivieren (Schutz vor Selbst-Aussperrung). |
+| `PUT /api/users/{id}/password` | Authentifiziert (`Admin` oder `sub == id`) | Rate-Limiting pro IP (`10`/Min. → `429` + `Retry-After`). Ändert bzw. setzt das Passwort neu (inkl. 16–128-Zeichen-Komplexitätsprüfung) und rotiert `SecurityStamp`, sodass bisherige JWTs sofort ungültig werden. Beim eigenen Passwortwechsel muss `currentPassword` verifiziert und ein abweichendes neues Passwort gewählt werden; Admins können Passwörter regulärer Benutzer neu setzen, jedoch nicht das Passwort eines anderen Admins (`403 Forbidden`). Liefert `204 No Content`, `400`, `401`, `403`, `404` oder `429`. |
+| `DELETE /api/users/{id}` | Authentifiziert (`Admin` oder regulärer `User` für `sub == id`) | Soft Delete / Deaktivierung (`IsActive = false`, `DeactivatedAtUtc = UtcNow`, Rotation von `SecurityStamp`, Antwort `204 No Content`). Deaktivierte Konten können sich nicht mehr anmelden und bereits ausgestellte JWTs werden bei Folgeaufrufen sofort abgelehnt (`401`). Reguläre Benutzer können sich selbst deaktivieren (`403` bei fremden IDs). Admins erhalten `409 Conflict` beim Versuch, sich selbst oder den letzten aktiven Administrator zu deaktivieren. |
 
-### Passwortrichtlinie & Schutz vor SQL-Injection
-- Passwörter müssen **16–128 Zeichen** lang sein und mindestens einen Großbuchstaben, einen Kleinbuchstaben, eine Ziffer sowie ein Sonderzeichen (`[^a-zA-Z0-9]`) enthalten.
+### Passwortrichtlinie, SQL-Injection-Schutz & Transportsicherheit
+- Passwörter müssen **16–128 Zeichen** lang sein und mindestens einen Großbuchstaben, einen Kleinbuchstaben, eine Ziffer sowie ein nicht-alphanumerisches Zeichen (`!char.IsLetterOrDigit(c)`, Unicode-fähig) enthalten.
 - Alle Datenbankabfragen sind über EF Core vollständig parametrisiert; Klartextpasswörter werden ausschließlich an `PasswordHasher<User>` (PBKDF2-HMAC-SHA512, 128-Bit-Salt, 100.000 Iterationen) übergeben. Sonderzeichen wie `'`, `;` oder `--` werden sicher verarbeitet, ohne Risiko einer SQL-Injection.
+- **Transportsicherheit:** Die lokale Entwicklung läuft für einen reibungslosen Start ohne selbstsignierte Zertifikate über HTTP (`http://localhost:5080`). Im Produktivbetrieb erfolgt die TLS-Terminierung am Reverse Proxy / Ingress (kombiniert mit `UseForwardedHeaders()` für Rate-Limiting pro realer Client-IP); ASP.NET Core aktiviert außerhalb von `Development` `UseHsts()`, und `devops/nginx.conf` setzt `Content-Security-Policy`, `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY` und `Referrer-Policy: no-referrer`.
 
-### Datensparsames JWT-Design (keine PII im Token)
-- Signiert mit HMAC-SHA256 (`Jwt:SigningKey` >= 32 Bytes, beim Start validiert).
-- Enthält ausschließlich nicht-personenbezogene Claims: `sub` (Benutzer-`Guid`), `role` (`Admin` / `User`), `jti`, `iss`, `aud`, `exp`.
+### Datensparsames JWT-Design (keine PII) & aktive Sitzungsprüfung
+- Signiert mit HMAC-SHA256 (`Jwt:SigningKey` >= 32 Bytes beim Start validiert, `ValidAlgorithms` auf `HS256` fixiert).
+- Enthält ausschließlich nicht-personenbezogene Claims: `sub` (Benutzer-`Guid`), `role` (`Admin` / `User`), `sstamp` (`SecurityStamp`-`Guid`), `jti`, `iss`, `aud`, `exp`.
 - E-Mail-Adresse und Name werden bewusst **nicht** im JWT abgelegt, sondern beim Login über `AuthResponse.user` bzw. beim Neuladen über `GET /api/users/{sub}` bezogen.
+- `JwtBearerEvents.OnTokenValidated` prüft `IsActive`, `SecurityStamp` und `Role` in einer einzigen indizierten Primärschlüsselabfrage gegen die Datenbank – damit werden Tokens bei Deaktivierung, Passwortwechsel, Admin-Reset oder Rollenabweichung sofort abgewiesen.
 
 ---
 
@@ -148,13 +154,13 @@ Basis-URL: `http://localhost:5080` · Fehlerformat: RFC 9457 `application/proble
    - *Entscheidung:* Klare interne Schichtentrennung (`Controllers/` -> `Services/` -> `Data/` + `Domain/` + `Contracts/` + `Extensions/`) innerhalb eines API-Projekts statt einer 4-Projekt-Onion-Architektur mit MediatR und AutoMapper.
    - *Begründung:* Für ein fokussiertes MVP mit einem Aggregat (`User`) erzeugen zusätzliche Assemblies und Mediator-Boilerplate unnötige Indirektion ohne funktionalen Mehrwert. Geschäftslogik und gebündelte RBAC-Guards liegen sauber in testbaren Services (`AuthService`, `UserService`), die DI-Registrierung in `ServiceCollectionExtensions` (sodass `Program.cs` kompakt bei ~55 Zeilen bleibt) und Controller bleiben über `ServiceResultActionExtensions` schlanke 2-Zeilen-HTTP-Adapter. Bei weiterem Wachstum lassen sich die bestehenden Namespaces nahtlos in separate Projekte aufteilen.
 
-2. **EF Core 10 + SQLite + versioniertes SQL-Migrationsskript**
-   - *Entscheidung:* SQLite (`Microsoft.EntityFrameworkCore.Sqlite`) mit eingecheckten EF-Core-Migrationen (`backend/src/UserManagement.Api/Data/Migrations/`) sowie exportiertem DDL-Skript ([`backend/migrations/001_InitialCreate.sql`](../backend/migrations/001_InitialCreate.sql)).
+2. **EF Core 10 + SQLite + exportierte Schema-DDL**
+   - *Entscheidung:* SQLite (`Microsoft.EntityFrameworkCore.Sqlite`) mit eingecheckten EF-Core-Migrationen (`backend/src/UserManagement.Api/Data/Migrations/`) sowie reinen DDL-Skripten (`backend/migrations/001_InitialCreate.sql`, `002_AddSecurityStamp.sql`); optionale Entwicklungs-Seeds liegen getrennt in `backend/seeds/`.
    - *Begründung:* Im Gegensatz zum EF-InMemory-Provider erzwingt SQLite echte relationale Constraints (Unique-Index `IX_Users_Email`) und führt echtes SQL aus, benötigt jedoch keinerlei lokale Datenbank-Installation für Reviewer. `DateTimeOffset`-Spalten nutzen einen ISO-8601-UTC-`ValueConverter`, sodass `ORDER BY CreatedAtUtc DESC` zuverlässig in SQLite übersetzt wird.
 
-3. **Defense-in-Depth für RBAC & Anti-Enumeration**
-   - *Entscheidung:* Rollen- und Besitzprüfungen greifen sowohl über `[Authorize]`-Attribute als auch explizit im `UserService` (via `CallerContext`) *vor* Datenbankabfragen; anonyme Registrierungen liefern stets `202 Accepted`; JWTs bleiben frei von PII.
-   - *Begründung:* Schützt wirksam gegen IDOR, GUID-Probing, E-Mail-Enumeration und ungewollte PII-Offenlegung im Token – bei minimaler Komplexität.
+3. **Defense-in-Depth für RBAC, aktive Sitzungsprüfung & Anti-Enumeration**
+   - *Entscheidung:* Rollen- und Besitzprüfungen greifen sowohl über `[Authorize]`-Attribute als auch explizit im `UserService` (via `CallerContext`) *vor* Datenbankabfragen; `IsActive`, `SecurityStamp` und `Role` werden bei jedem authentifizierten Request geprüft; anonyme Registrierungen liefern stets `202 Accepted`; JWTs bleiben frei von PII; sicherheitsrelevante Aktionen werden strukturiert ohne PII über `ILogger` protokolliert.
+   - *Begründung:* Schützt wirksam gegen IDOR, GUID-Probing, gültige Alt-Tokens nach Passwortwechsel, gefälschte Rollen-Claims und PII-Offenlegung im Token – bei minimaler Komplexität.
 
 4. **Integriertes .NET-10-OpenAPI + Swagger UI**
    - *Entscheidung:* Kombination aus `Microsoft.AspNetCore.OpenApi` (mit eigenem Bearer-`IOpenApiDocumentTransformer` und XML-Kommentaren) und `Swashbuckle.AspNetCore.SwaggerUI`.
@@ -178,16 +184,23 @@ Basis-URL: `http://localhost:5080` · Fehlerformat: RFC 9457 `application/proble
 
 ## Ideen für zukünftige Erweiterungen
 
-- **Refresh-Tokens & sitzungsbasierte Revokation:** Kurzlebige Access-Tokens (5–10 Min.) kombiniert mit gehashten, rotierenden Refresh-Tokens sowie einer `SecurityStamp`-Prüfung, damit auch Passwortwechsel oder „Überall abmelden“ aktive Sitzungen sofort beenden (deaktivierte Konten werden bereits sofort über `JwtBearerEvents.OnTokenValidated` gesperrt).
-- **Verteiltes Rate Limiting & progressiver Konto-Lockout:** Eingebaute ASP.NET Core `AddRateLimiter`-Policies schützen `/api/auth/login` und `/api/users` bereits pro Instanz; im Multi-Instanz-Betrieb empfiehlt sich eine zentrale Durchsetzung via Redis / API-Gateway ergänzt um DB-gestützten Konto-Lockout (`FailedLoginCount`, `LockoutEndUtc`).
-- **Audit-Trail:** Append-only-Tabelle `AuditEvents` zur revisionssicheren Protokollierung von Logins, Rollenänderungen, Kontoanlagen und Deaktivierungen (Akteur, Ziel-ID, Zeitstempel, Korrelations-ID).
-- **Produktions-Datenbank & Browser-Auth-Härtung:** Wechsel des EF-Providers auf PostgreSQL für Multi-Instanz-Betrieb, Verwaltung von Signaturschlüsseln in einem Secret Manager (Azure Key Vault / AWS Secrets Manager) inklusive Key-Rotation (`kid`) sowie BFF-Pattern mit `HttpOnly; Secure; SameSite=Strict`-Cookies statt `sessionStorage`.
+- **Refresh-Tokens & Redis-Caching für Revokation:** Kurzlebige Access-Tokens (5–10 Min.) kombiniert mit gehashten, rotierenden Refresh-Tokens sowie Redis-Caching für `IsActive`/`SecurityStamp`/`Role` (mit ereignisgesteuerter Invalidierung), um die DB-Abfrage pro Request bei hoher Last zu vermeiden.
+- **Verteiltes Rate Limiting & progressiver Konto-Lockout:** Eingebaute ASP.NET Core `AddRateLimiter`-Policies schützen `/api/auth/login`, `/api/users` und `/api/users/{id}/password` bereits pro Instanz; im Multi-Instanz-Betrieb empfiehlt sich eine zentrale Durchsetzung via Redis / API-Gateway (inkl. `UseForwardedHeaders()`) ergänzt um DB-gestützten exponentiellen Konto-Backoff.
+- **Persistenter Audit-Trail & Konto-Reaktivierung:** Ergänzung der strukturierten `ILogger`-Sicherheitsereignisse um eine Append-only-Tabelle `AuditEvents` sowie einen Admin-Endpunkt `POST /api/users/{id}/reactivate`.
+- **Produktions-Datenbank, Unicode-Suche & Browser-Auth-Härtung:** Wechsel des EF-Providers auf PostgreSQL (`pg_trgm`-GIN / `ILIKE` + Keyset-Paginierung), Verwaltung von Signaturschlüsseln in einem Secret Manager (Azure Key Vault / AWS Secrets Manager) inklusive Key-Rotation (`kid`) sowie BFF-Pattern mit `HttpOnly; Secure; SameSite=Strict`-Cookies statt `sessionStorage`.
 - **Observability:** OpenTelemetry-Tracing/-Metriken und strukturiertes JSON-Logging mit strikter Redaktion sensibler Daten.
 
 ---
 
 ## Bewusst ausgelassene Punkte aufgrund der Zeitbegrenzung
 
-- **„Passwort vergessen“-E-Mail-Reset-Flow (Out-of-Band-Token-Versand):** Authentifizierte Passwortwechsel (mit Prüfung von `currentPassword`) sowie Passwort-Resets durch Admins sind umgesetzt; ein unauthentifizierter „Passwort vergessen“-Prozess mit zeitlich begrenzten, einmalig verwendbaren kryptografischen Reset-Tokens per E-Mail/SMTP und Anti-Enumeration-Antworten wurde als zukünftige Erweiterung zurückgestellt.
-- **E-Mail-Verifizierungsfluss:** Eine anonyme Registrierung via `POST /api/users` gibt bereits Anti-Enumeration-konform `202 Accepted` zurück, aktiviert das Konto im MVP aber direkt; im Produktivbetrieb würde die Freischaltung über einen signierten Bestätigungslink erfolgen.
-- **Automatisierte Frontend-E2E-Tests (Playwright/Cypress):** Der Fokus der Testabdeckung liegt auf umfassenden Backend-Unit- und HTTP-Integrationstests; Browser-E2E-Tests wurden im Rahmen des 4–5-Stunden-MVPs zurückgestellt.
+- **„Passwort vergessen“-E-Mail-Reset-Flow (Out-of-Band-Token-Versand):** Authentifizierte Passwortwechsel (mit Prüfung von `currentPassword`) sowie Passwort-Resets durch Admins für reguläre Benutzer sind umgesetzt; ein unauthentifizierter „Passwort vergessen“-Prozess mit zeitlich begrenzten, einmalig verwendbaren kryptografischen Reset-Tokens per E-Mail/SMTP wurde als zukünftige Erweiterung zurückgestellt.
+- **E-Mail-Verifizierungsfluss:** Eine anonyme Registrierung via `POST /api/users` gibt `202 Accepted` zurück, sodass die Registrierungsantwort selbst keine Kontoexistenz verrät; das vollständige Schließen des Register-then-Login-Orakels sowie der Schutz gegen E-Mail-Squatting erfordern eine Freischaltung per signiertem Bestätigungslink via E-Mail.
+- **Automatisierte Frontend-E2E-Tests (Playwright/Cypress):** Der Fokus der Testabdeckung liegt auf umfassenden Backend-Unit- und HTTP-Integrationstests; Browser-E2E-Tests wurden im Rahmen des MVP-Umfangs zurückgestellt.
+
+---
+
+## Hinweis zu Umfang & eingesetzten Werkzeugen
+
+- **Kern-API vs. Extras:** Das ASP.NET-Core-10-Backend, das Sicherheitsmodell, die EF-Core-Migrationen und die automatisierten Tests bilden das Kern-Deliverable (~4–5 Std. Zielumfang). Das minimale Angular-22-Frontend, Docker Compose, GitHub Actions CI, zweisprachige READMEs und der `curl`-Leitfaden wurden als optionale Reviewer-Hilfen ergänzt.
+- **KI-Unterstützung:** KI-gestützte Entwicklung wurde planbasiert eingesetzt, um Boilerplate, wiederkehrende Testfälle, Angular-Templates und Übersetzungen zu beschleunigen. Sämtliche Architekturentscheidungen, Sicherheitsinvarianten (PII-freie JWTs, `SecurityStamp` + DB-`Role`-Prüfung, Pre-Lookup-`403`, Rate Limiting, Admin-Governance-Regeln), Code-Review-Refactorings und End-to-End-Verifikationen wurden eigenständig gesteuert, geprüft und verifiziert.

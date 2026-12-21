@@ -1,6 +1,6 @@
-import { Component, inject, signal } from '@angular/core';
+import { Component, inject, OnInit, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
-import { Router } from '@angular/router';
+import { ActivatedRoute, Router } from '@angular/router';
 import { AuthService } from '../core/auth.service';
 
 @Component({
@@ -70,6 +70,9 @@ import { AuthService } from '../core/auth.service';
 
           @if (error()) {
             <div class="alert alert-error" role="alert">{{ error() }}</div>
+          }
+          @if (notice()) {
+            <div class="alert alert-success" role="status">{{ notice() }}</div>
           }
 
           <button type="submit" class="btn btn-primary" [disabled]="busy()">
@@ -149,9 +152,10 @@ import { AuthService } from '../core/auth.service';
     </section>
   `,
 })
-export class LoginComponent {
+export class LoginComponent implements OnInit {
   private readonly auth = inject(AuthService);
   private readonly router = inject(Router);
+  private readonly route = inject(ActivatedRoute);
 
   protected readonly mode = signal<'login' | 'register'>('login');
   protected readonly busy = signal(false);
@@ -162,6 +166,12 @@ export class LoginComponent {
   protected password = '';
   protected firstName = '';
   protected lastName = '';
+
+  ngOnInit(): void {
+    if (this.route.snapshot.queryParamMap.get('passwordChanged') === '1') {
+      this.notice.set('Password updated. Please sign in with your new password.');
+    }
+  }
 
   protected switchMode(next: 'login' | 'register'): void {
     this.mode.set(next);

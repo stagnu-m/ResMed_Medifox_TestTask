@@ -2,8 +2,8 @@
 
 Copy-pasteable `curl` commands covering all core, security, and edge-case flows against `http://localhost:5080`.
 
-> **Prerequisite:** Start the API (`dotnet run --project backend/src/UserManagement.Api` or `docker compose -f devops/docker-compose.yml up --build`).
-> Optional: Seed 50 extra users first via `sqlite3 backend/src/UserManagement.Api/App_Data/usermanagement.db < backend/migrations/002_SeedDummyUsers.sql` for rich pagination/search results.
+> **Prerequisite:** Start the API (`dotnet run --project backend/src/UserManagement.Api` or `JWT_SIGNING_KEY="$(openssl rand -base64 48)" docker compose -f devops/docker-compose.yml up --build`).
+> Optional: Seed 50 extra users first via `sqlite3 backend/src/UserManagement.Api/App_Data/usermanagement.db < backend/seeds/SeedDummyUsers.sql` for rich pagination/search results.
 
 ---
 
@@ -32,7 +32,7 @@ echo "$ADMIN_LOGIN"
 ADMIN_TOKEN=$(echo "$ADMIN_LOGIN" | jq -r '.accessToken')
 ADMIN_ID=$(echo "$ADMIN_LOGIN" | jq -r '.user.id')
 
-# Decode JWT payload -> contains ONLY sub, role, jti, nbf, exp, iss, aud (NO email/name PII!)
+# Decode JWT payload -> contains ONLY sub, role, sstamp, jti, nbf, exp, iss, aud (NO email/name PII!)
 echo "$ADMIN_TOKEN" | cut -d. -f2 | tr '_-' '/+' | base64 -d 2>/dev/null; echo
 
 # Login as seeded Regular User -> 200 OK
@@ -150,7 +150,7 @@ curl -i -X POST http://localhost:5080/api/users \
 curl -s -H "Authorization: Bearer $ADMIN_TOKEN" \
   "http://localhost:5080/api/users?page=1&pageSize=5" | jq .
 
-# Search + Role + Active filter (try after seeding 002_SeedDummyUsers.sql)
+# Search + Role + Active filter (try after seeding backend/seeds/SeedDummyUsers.sql)
 curl -s -H "Authorization: Bearer $ADMIN_TOKEN" \
   "http://localhost:5080/api/users?page=1&pageSize=10&search=mueller&role=User&isActive=true" | jq .
 

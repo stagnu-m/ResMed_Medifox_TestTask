@@ -1,6 +1,7 @@
 using Microsoft.AspNetCore.Identity;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using UserManagement.Api.Common;
 using UserManagement.Api.Contracts;
@@ -30,7 +31,11 @@ public sealed class UserServiceTests : IAsyncLifetime
         await _db.Database.MigrateAsync();
 
         _passwordHasher = new PasswordHasher<User>();
-        _userService = new UserService(_db, _passwordHasher, Options.Create(new ApiMessageOptions()));
+        _userService = new UserService(
+            _db,
+            _passwordHasher,
+            Options.Create(new ApiMessageOptions()),
+            NullLogger<UserService>.Instance);
     }
 
     public async Task DisposeAsync()
@@ -163,6 +168,13 @@ public sealed class UserServiceTests : IAsyncLifetime
         Assert.Equal(u3.Id, page1.Value.Items[0].Id); // CreatedAtUtc DESC
         Assert.Equal(u2.Id, page1.Value.Items[1].Id);
 
+        var page2 = await _userService.ListAsync(new UserQueryParameters { Page = 2, PageSize = 2 }, adminCaller);
+        Assert.True(page2.IsSuccess);
+        Assert.Equal(3, page2.Value!.TotalCount);
+        Assert.Equal(2, page2.Value.TotalPages);
+        Assert.Single(page2.Value.Items);
+        Assert.Equal(u1.Id, page2.Value.Items[0].Id);
+
         var searchFiltered = await _userService.ListAsync(
             new UserQueryParameters { Search = "ALPHA", Role = UserRole.User, IsActive = true },
             adminCaller);
@@ -258,7 +270,7 @@ public sealed class UserServiceTests : IAsyncLifetime
             EmailAlreadyExists = "Custom duplicate conflict."
         });
 
-        var service = new UserService(_db, _passwordHasher, customMessages);
+        var service = new UserService(_db, _passwordHasher, customMessages, NullLogger<UserService>.Instance);
         var anon = await service.CreateAsync(
             new CreateUserRequest("custom@example.com", "Strong!Password2026#", "Custom", "User"),
             CallerContext.Anonymous);
@@ -380,6 +392,61 @@ public sealed class UserServiceTests : IAsyncLifetime
             new CallerContext(regular.Id, UserRole.User));
 
         Assert.Equal(ServiceErrorKind.Validation, result.ErrorKind);
+    }
+
+    [Fact]
+    public async Task ChangePasswordAsync_BlocksAdminResettingAnotherAdmin_AndRotatesSecurityStamp()
+    {
+        var adminA = SeedUser("admin-a@example.com", UserRole.Admin, DateTimeOffset.UtcNow);
+        var adminB = SeedUser("admin-b@example.com", UserRole.Admin, DateTimeOffset.UtcNow);
+        var regular = SeedUser("regular-stamp@example.com", UserRole.User, DateTimeOffset.UtcNow);
+        var initialRegularStamp = regular.SecurityStamp;
+        var initialAdminBStamp = adminB.SecurityStamp;
+        _db.Users.AddRange(adminA, adminB, regular);
+        await _db.SaveChangesAsync();
+
+        var callerAdminA = new CallerContext(adminA.Id, UserRole.Admin);
+
+        var resetOtherAdmin = await _userService.ChangePasswordAsync(
+            adminB.Id,
+            new ChangePasswordRequest(null, "Takeover!Pass2026#"),
+            callerAdminA);
+        var resetRegular = await _userService.ChangePasswordAsync(
+            regular.Id,
+            new ChangePasswordRequest(null, "ResetUser!Pass2026#"),
+            callerAdminA);
+
+        Assert.Equal(ServiceErrorKind.Forbidden, resetOtherAdmin.ErrorKind);
+        Assert.True(resetRegular.IsSuccess);
+
+        var reloadedAdminB = await _db.Users.AsNoTracking().SingleAsync(u => u.Id == adminB.Id);
+        var reloadedRegular = await _db.Users.AsNoTracking().SingleAsync(u => u.Id == regular.Id);
+        Assert.Equal(initialAdminBStamp, reloadedAdminB.SecurityStamp);
+        Assert.NotEqual(initialRegularStamp, reloadedRegular.SecurityStamp);
+    }
+
+    [Fact]
+    public async Task DeactivateAsync_ProtectsLastActiveAdmin_AllowsDeactivatingExtraAdmin_AndRotatesSecurityStamp()
+    {
+        var adminA = SeedUser("admin-one@example.com", UserRole.Admin, DateTimeOffset.UtcNow);
+        var adminB = SeedUser("admin-two@example.com", UserRole.Admin, DateTimeOffset.UtcNow);
+        var initialAdminBStamp = adminB.SecurityStamp;
+        _db.Users.AddRange(adminA, adminB);
+        await _db.SaveChangesAsync();
+
+        var callerAdminA = new CallerContext(adminA.Id, UserRole.Admin);
+        var callerExternalAdmin = new CallerContext(Guid.NewGuid(), UserRole.Admin);
+
+        var deactivateB = await _userService.DeactivateAsync(adminB.Id, callerAdminA);
+        Assert.True(deactivateB.IsSuccess);
+
+        var reloadedB = await _db.Users.AsNoTracking().SingleAsync(u => u.Id == adminB.Id);
+        Assert.False(reloadedB.IsActive);
+        Assert.NotEqual(initialAdminBStamp, reloadedB.SecurityStamp);
+
+        // Now adminA is the sole remaining active admin; even another Admin caller cannot deactivate them.
+        var deactivateLastAdmin = await _userService.DeactivateAsync(adminA.Id, callerExternalAdmin);
+        Assert.Equal(ServiceErrorKind.Conflict, deactivateLastAdmin.ErrorKind);
     }
 
     [Fact]

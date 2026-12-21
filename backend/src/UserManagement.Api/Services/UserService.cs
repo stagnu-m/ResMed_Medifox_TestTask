@@ -11,7 +11,8 @@ namespace UserManagement.Api.Services;
 public sealed class UserService(
     AppDbContext db,
     IPasswordHasher<User> passwordHasher,
-    IOptions<ApiMessageOptions> messageOptions) : IUserService
+    IOptions<ApiMessageOptions> messageOptions,
+    ILogger<UserService> logger) : IUserService
 {
     private readonly ApiMessageOptions _messages = messageOptions.Value;
 
@@ -76,6 +77,12 @@ public sealed class UserService(
 
             throw;
         }
+
+        logger.LogInformation(
+            "SecurityAudit: UserCreated ActorUserId={ActorUserId} TargetUserId={TargetUserId} Role={Role}",
+            caller.UserId,
+            user.Id,
+            user.Role);
 
         return caller.IsAdmin
             ? ServiceResult<CreateUserOutcome>.Success(
@@ -218,6 +225,11 @@ public sealed class UserService(
             return ServiceResult<bool>.Fail(ServiceErrorKind.NotFound, _messages.UserNotFound);
         }
 
+        if (!isSelf && user.Role == UserRole.Admin)
+        {
+            return ServiceResult<bool>.Fail(ServiceErrorKind.Forbidden, _messages.CannotResetOtherAdminPassword);
+        }
+
         if (isSelf)
         {
             var verification = passwordHasher.VerifyHashedPassword(user, user.PasswordHash, request.CurrentPassword!);
@@ -233,7 +245,14 @@ public sealed class UserService(
         }
 
         user.PasswordHash = passwordHasher.HashPassword(user, request.NewPassword);
+        user.SecurityStamp = Guid.NewGuid();
         await db.SaveChangesAsync(ct);
+
+        logger.LogInformation(
+            "SecurityAudit: PasswordChanged ActorUserId={ActorUserId} TargetUserId={TargetUserId} IsSelf={IsSelf}",
+            caller.UserId,
+            user.Id,
+            isSelf);
 
         return ServiceResult<bool>.Success(true);
     }
@@ -263,9 +282,29 @@ public sealed class UserService(
 
         if (user.IsActive)
         {
+            if (user.Role == UserRole.Admin)
+            {
+                var activeAdminCount = await db.Users.CountAsync(
+                    u => u.Role == UserRole.Admin && u.IsActive,
+                    ct);
+                if (activeAdminCount <= 1)
+                {
+                    return ServiceResult<bool>.Fail(
+                        ServiceErrorKind.Conflict,
+                        _messages.CannotDeactivateLastAdmin);
+                }
+            }
+
             user.IsActive = false;
             user.DeactivatedAtUtc = DateTimeOffset.UtcNow;
+            user.SecurityStamp = Guid.NewGuid();
             await db.SaveChangesAsync(ct);
+
+            logger.LogInformation(
+                "SecurityAudit: UserDeactivated ActorUserId={ActorUserId} TargetUserId={TargetUserId} TargetRole={TargetRole}",
+                caller.UserId,
+                user.Id,
+                user.Role);
         }
 
         return ServiceResult<bool>.Success(true);

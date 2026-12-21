@@ -1,6 +1,7 @@
 import { DatePipe } from '@angular/common';
 import { Component, inject, OnInit, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
+import { Router } from '@angular/router';
 import { AuthService } from '../core/auth.service';
 import { UserResponse } from '../core/models';
 import { UserApiService } from '../core/user-api.service';
@@ -212,6 +213,7 @@ import { UserApiService } from '../core/user-api.service';
 export class ProfileComponent implements OnInit {
   protected readonly auth = inject(AuthService);
   private readonly userApi = inject(UserApiService);
+  private readonly router = inject(Router);
 
   protected readonly user = signal<UserResponse | null>(null);
   protected readonly loading = signal(true);
@@ -308,7 +310,8 @@ export class ProfileComponent implements OnInit {
           this.currentPassword = '';
           this.newPassword = '';
           this.confirmPassword = '';
-          this.passwordSuccess.set('Password updated successfully.');
+          this.auth.clearSession();
+          void this.router.navigate(['/login'], { queryParams: { passwordChanged: '1' } });
         },
         error: (err: unknown) => {
           this.savingPassword.set(false);

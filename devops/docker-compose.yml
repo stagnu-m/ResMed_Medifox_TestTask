@@ -6,10 +6,9 @@ services:
     ports:
       - "5080:5080"
     environment:
-      ASPNETCORE_ENVIRONMENT: Development
+      ASPNETCORE_ENVIRONMENT: Production
       ConnectionStrings__DefaultConnection: Data Source=/app/App_Data/usermanagement.db
-      # Demo key for local evaluation only. Override via secrets/env in production.
-      Jwt__SigningKey: docker-dev-medifox-jwt-signing-key-replace-in-prod-2026!
+      Jwt__SigningKey: ${JWT_SIGNING_KEY:?Set JWT_SIGNING_KEY (>= 32 bytes), e.g. JWT_SIGNING_KEY="$(openssl rand -base64 48)" docker compose -f devops/docker-compose.yml up --build}
       EnableSwagger: "true"
       SeedDemoUsers: "true"
     volumes:

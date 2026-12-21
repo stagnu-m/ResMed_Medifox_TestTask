@@ -53,6 +53,9 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options) : DbCon
                 .IsRequired()
                 .HasDefaultValue(true);
 
+            entity.Property(u => u.SecurityStamp)
+                .IsRequired();
+
             entity.Property(u => u.CreatedAtUtc)
                 .IsRequired()
                 .HasConversion(UtcDateTimeOffsetConverter);

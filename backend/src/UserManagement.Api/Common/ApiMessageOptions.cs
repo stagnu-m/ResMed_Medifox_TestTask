@@ -30,6 +30,10 @@ public sealed class ApiMessageOptions
         "New password must be different from your current password.";
     public string AdminCannotDeactivateSelf { get; init; } =
         "Administrators cannot deactivate their own account.";
+    public string CannotResetOtherAdminPassword { get; init; } =
+        "Administrators cannot reset another administrator's password.";
+    public string CannotDeactivateLastAdmin { get; init; } =
+        "Cannot deactivate the last active administrator.";
     public string UserNotFound { get; init; } = "User not found.";
     public string TooManyRequests { get; init; } = "Too many requests. Please try again later.";
     public string UnexpectedError { get; init; } = "An unexpected error occurred.";

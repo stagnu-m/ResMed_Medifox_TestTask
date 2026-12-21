@@ -9,6 +9,7 @@ public sealed class User
     public required string PasswordHash { get; set; }
     public UserRole Role { get; init; } = UserRole.User;
     public bool IsActive { get; set; } = true;
+    public Guid SecurityStamp { get; set; } = Guid.NewGuid();
     public DateTimeOffset CreatedAtUtc { get; init; }
     public DateTimeOffset? DeactivatedAtUtc { get; set; }
 

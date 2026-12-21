@@ -21,6 +21,10 @@ if (app.Environment.IsDevelopment())
 {
     app.UseCors(ServiceCollectionExtensions.LocalFrontendCorsPolicy);
 }
+else
+{
+    app.UseHsts();
+}
 
 var enableSwagger = app.Environment.IsDevelopment()
     || app.Configuration.GetValue("EnableSwagger", false);

@@ -96,11 +96,13 @@ public sealed class UsersController(IUserService userService) : ControllerBase
     /// </summary>
     [HttpPut("{id:guid}/password")]
     [Authorize]
+    [EnableRateLimiting(ServiceCollectionExtensions.AuthRateLimitPolicy)]
     [ProducesResponseType(StatusCodes.Status204NoContent)]
     [ProducesResponseType(typeof(ValidationProblemDetails), StatusCodes.Status400BadRequest)]
     [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status401Unauthorized)]
     [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status403Forbidden)]
     [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status404NotFound)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status429TooManyRequests)]
     public async Task<IActionResult> ChangePassword(
         Guid id,
         [FromBody] ChangePasswordRequest request,
