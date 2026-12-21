@@ -9,6 +9,7 @@ builder.Services
     .AddDatabase()
     .AddJwtAuthentication(builder.Configuration)
     .AddApplicationServices(builder.Configuration)
+    .AddApiRateLimiting(builder.Configuration)
     .AddApiOpenApi();
 
 var app = builder.Build();
@@ -38,6 +39,7 @@ if (enableSwagger)
 
 app.UseAuthentication();
 app.UseAuthorization();
+app.UseRateLimiter();
 
 app.MapGet("/health", () => Results.Ok(new { status = "ok" })).ExcludeFromDescription();
 app.MapControllers();

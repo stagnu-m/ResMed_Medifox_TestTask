@@ -90,10 +90,13 @@ public sealed record CreateUserOutcome(
 
 public sealed class UserQueryParameters
 {
-    [Range(1, int.MaxValue)]
+    public const int MaxPage = 10_000;
+    public const int MaxPageSize = 100;
+
+    [Range(1, MaxPage)]
     public int Page { get; init; } = 1;
 
-    [Range(1, 100)]
+    [Range(1, MaxPageSize)]
     public int PageSize { get; init; } = 10;
 
     [StringLength(100)]

@@ -172,6 +172,27 @@ public sealed class UserServiceTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task ListAsync_LargePageBeyondTotalCount_DoesNotOverflowAndReturnsEmptyItems()
+    {
+        var baseTime = new DateTimeOffset(2026, 12, 18, 10, 0, 0, TimeSpan.Zero);
+        var u1 = SeedUser("one@example.com", UserRole.User, baseTime.AddMinutes(1));
+        var u2 = SeedUser("two@example.com", UserRole.Admin, baseTime.AddMinutes(2));
+        _db.Users.AddRange(u1, u2);
+        await _db.SaveChangesAsync();
+
+        var adminCaller = new CallerContext(u2.Id, UserRole.Admin);
+        var result = await _userService.ListAsync(
+            new UserQueryParameters { Page = int.MaxValue, PageSize = UserQueryParameters.MaxPageSize },
+            adminCaller);
+
+        Assert.True(result.IsSuccess);
+        Assert.NotNull(result.Value);
+        Assert.Empty(result.Value.Items);
+        Assert.Equal(2, result.Value.TotalCount);
+        Assert.Equal(1, result.Value.TotalPages);
+    }
+
+    [Fact]
     public async Task DeactivateAsync_AllowsRegularUserSelfDelete_BlocksOtherIds_AndBlocksAdminSelfDelete()
     {
         var regular = SeedUser("regular@example.com", UserRole.User, DateTimeOffset.UtcNow);

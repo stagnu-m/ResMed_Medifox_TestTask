@@ -148,21 +148,24 @@ public sealed class UserService(
             ? 0
             : (int)Math.Ceiling(totalCount / (double)query.PageSize);
 
-        var items = await usersQuery
-            .OrderByDescending(u => u.CreatedAtUtc)
-            .ThenBy(u => u.Id)
-            .Skip((query.Page - 1) * query.PageSize)
-            .Take(query.PageSize)
-            .Select(u => new UserResponse(
-                u.Id,
-                u.Email,
-                u.FirstName,
-                u.LastName,
-                u.Role,
-                u.IsActive,
-                u.CreatedAtUtc,
-                u.DeactivatedAtUtc))
-            .ToListAsync(ct);
+        var skip = ((long)query.Page - 1) * query.PageSize;
+        IReadOnlyList<UserResponse> items = skip >= totalCount
+            ? []
+            : await usersQuery
+                .OrderByDescending(u => u.CreatedAtUtc)
+                .ThenBy(u => u.Id)
+                .Skip((int)skip)
+                .Take(query.PageSize)
+                .Select(u => new UserResponse(
+                    u.Id,
+                    u.Email,
+                    u.FirstName,
+                    u.LastName,
+                    u.Role,
+                    u.IsActive,
+                    u.CreatedAtUtc,
+                    u.DeactivatedAtUtc))
+                .ToListAsync(ct);
 
         return ServiceResult<PagedResponse<UserResponse>>.Success(
             new PagedResponse<UserResponse>(items, query.Page, query.PageSize, totalCount, totalPages));

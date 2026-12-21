@@ -1,4 +1,6 @@
+using System.Globalization;
 using System.Text;
+using System.Threading.RateLimiting;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.Data.Sqlite;
@@ -16,6 +18,7 @@ namespace UserManagement.Api.Extensions;
 public static class ServiceCollectionExtensions
 {
     public const string LocalFrontendCorsPolicy = "LocalFrontend";
+    public const string AuthRateLimitPolicy = "auth";
 
     public static IServiceCollection AddDatabase(this IServiceCollection services)
     {
@@ -125,6 +128,66 @@ public static class ServiceCollectionExtensions
                 policy.WithOrigins("http://localhost:4200")
                     .AllowAnyHeader()
                     .AllowAnyMethod());
+        });
+
+        return services;
+    }
+
+    public static IServiceCollection AddApiRateLimiting(
+        this IServiceCollection services,
+        IConfiguration configuration)
+    {
+        services.AddOptions<RateLimitingOptions>()
+            .Bind(configuration.GetSection(RateLimitingOptions.SectionName))
+            .ValidateDataAnnotations()
+            .ValidateOnStart();
+
+        services.AddRateLimiter(options =>
+        {
+            options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
+            options.OnRejected = async (context, _) =>
+            {
+                if (context.Lease.TryGetMetadata(MetadataName.RetryAfter, out var retryAfter))
+                {
+                    context.HttpContext.Response.Headers.RetryAfter =
+                        Math.Ceiling(retryAfter.TotalSeconds).ToString(CultureInfo.InvariantCulture);
+                }
+
+                var messages = context.HttpContext.RequestServices
+                    .GetRequiredService<IOptions<ApiMessageOptions>>().Value;
+                var problemDetailsService = context.HttpContext.RequestServices
+                    .GetRequiredService<IProblemDetailsService>();
+
+                context.HttpContext.Response.StatusCode = StatusCodes.Status429TooManyRequests;
+                await problemDetailsService.WriteAsync(new ProblemDetailsContext
+                {
+                    HttpContext = context.HttpContext,
+                    ProblemDetails =
+                    {
+                        Status = StatusCodes.Status429TooManyRequests,
+                        Title = "Too Many Requests",
+                        Detail = messages.TooManyRequests
+                    }
+                });
+            };
+
+            options.AddPolicy(AuthRateLimitPolicy, httpContext =>
+            {
+                var rateOptions = httpContext.RequestServices
+                    .GetRequiredService<IOptions<RateLimitingOptions>>().Value;
+                var remoteIp = httpContext.Connection.RemoteIpAddress?.ToString() ?? "unknown";
+                var partitionKey = $"{httpContext.Request.Path.Value?.ToLowerInvariant()}:{remoteIp}";
+
+                return RateLimitPartition.GetFixedWindowLimiter(
+                    partitionKey,
+                    _ => new FixedWindowRateLimiterOptions
+                    {
+                        PermitLimit = rateOptions.AuthPermitLimit,
+                        Window = TimeSpan.FromSeconds(rateOptions.AuthWindowSeconds),
+                        QueueLimit = 0,
+                        AutoReplenishment = true
+                    });
+            });
         });
 
         return services;

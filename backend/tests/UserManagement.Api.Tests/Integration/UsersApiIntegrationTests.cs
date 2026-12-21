@@ -4,6 +4,7 @@ using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text;
 using System.Text.Json;
+using Microsoft.Extensions.Configuration;
 using UserManagement.Api.Contracts;
 using UserManagement.Api.Data;
 using UserManagement.Api.Domain;
@@ -210,6 +211,7 @@ public sealed class UsersApiIntegrationTests
         var adminAuth = await LoginAsync(client, DbInitializer.DemoAdminEmail, DbInitializer.DemoAdminPassword);
         SetBearer(client, adminAuth.AccessToken);
         var badPagination = await client.GetAsync("/api/users?page=0&pageSize=101");
+        var overflowPagination = await client.GetAsync($"/api/users?page={int.MaxValue}&pageSize=100");
 
         Assert.Equal(HttpStatusCode.BadRequest, shortPass.StatusCode);
         Assert.Equal("application/problem+json", shortPass.Content.Headers.ContentType?.MediaType);
@@ -217,6 +219,8 @@ public sealed class UsersApiIntegrationTests
         Assert.Equal(HttpStatusCode.BadRequest, badEmail.StatusCode);
         Assert.Equal(HttpStatusCode.BadRequest, badPagination.StatusCode);
         Assert.Equal("application/problem+json", badPagination.Content.Headers.ContentType?.MediaType);
+        Assert.Equal(HttpStatusCode.BadRequest, overflowPagination.StatusCode);
+        Assert.Equal("application/problem+json", overflowPagination.Content.Headers.ContentType?.MediaType);
     }
 
     [Fact]
@@ -233,8 +237,14 @@ public sealed class UsersApiIntegrationTests
         var root = doc.RootElement;
 
         Assert.True(root.TryGetProperty("paths", out var paths));
-        Assert.True(paths.TryGetProperty("/api/auth/login", out _));
-        Assert.True(paths.TryGetProperty("/api/users", out _));
+        Assert.True(paths.TryGetProperty("/api/auth/login", out var loginPath));
+        Assert.True(loginPath.GetProperty("post").GetProperty("responses").TryGetProperty("429", out _));
+        Assert.True(paths.TryGetProperty("/api/users", out var usersPath));
+        Assert.True(usersPath.GetProperty("post").GetProperty("responses").TryGetProperty("429", out _));
+        var pageParam = usersPath.GetProperty("get").GetProperty("parameters")
+            .EnumerateArray()
+            .Single(p => p.GetProperty("name").GetString() == "Page");
+        Assert.Equal(UserQueryParameters.MaxPage, pageParam.GetProperty("schema").GetProperty("maximum").GetInt32());
         Assert.True(paths.TryGetProperty("/api/users/{id}", out var userByIdPath));
         Assert.True(userByIdPath.TryGetProperty("put", out _));
         Assert.True(paths.TryGetProperty("/api/users/{id}/password", out var passwordPath));
@@ -386,6 +396,43 @@ public sealed class UsersApiIntegrationTests
 
         Assert.Equal(HttpStatusCode.BadRequest, samePassRes.StatusCode);
         Assert.Equal("application/problem+json", samePassRes.Content.Headers.ContentType?.MediaType);
+    }
+
+    [Fact]
+    public async Task AuthEndpoints_ExceedingRateLimit_Return429ProblemDetailsWithRetryAfter()
+    {
+        await using var factory = new ApiWebApplicationFactory();
+        await using var limitedFactory = factory.WithWebHostBuilder(builder =>
+            builder.ConfigureAppConfiguration((_, config) =>
+                config.AddInMemoryCollection(new Dictionary<string, string?>
+                {
+                    ["RateLimiting:AuthPermitLimit"] = "2",
+                    ["RateLimiting:AuthWindowSeconds"] = "60"
+                })));
+        using var client = limitedFactory.CreateClient();
+
+        var loginPayload = new LoginRequest("nobody@medifox.local", "Wrong!Password2026#");
+        var login1 = await client.PostAsJsonAsync("/api/auth/login", loginPayload);
+        var login2 = await client.PostAsJsonAsync("/api/auth/login", loginPayload);
+        var login3 = await client.PostAsJsonAsync("/api/auth/login", loginPayload);
+
+        Assert.Equal(HttpStatusCode.Unauthorized, login1.StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, login2.StatusCode);
+        Assert.Equal(HttpStatusCode.TooManyRequests, login3.StatusCode);
+        Assert.Equal("application/problem+json", login3.Content.Headers.ContentType?.MediaType);
+        Assert.True(login3.Headers.Contains("Retry-After"));
+
+        // Registration uses its own per-path bucket so login exhaustion does not block initial signup.
+        var signupPayload = new CreateUserRequest("ratelimit@example.com", "Strong!Password2026#", "Rate", "Limit");
+        var reg1 = await client.PostAsJsonAsync("/api/users", signupPayload);
+        var reg2 = await client.PostAsJsonAsync("/api/users", signupPayload);
+        var reg3 = await client.PostAsJsonAsync("/api/users", signupPayload);
+
+        Assert.Equal(HttpStatusCode.Accepted, reg1.StatusCode);
+        Assert.Equal(HttpStatusCode.Accepted, reg2.StatusCode);
+        Assert.Equal(HttpStatusCode.TooManyRequests, reg3.StatusCode);
+        Assert.Equal("application/problem+json", reg3.Content.Headers.ContentType?.MediaType);
+        Assert.True(reg3.Headers.Contains("Retry-After"));
     }
 
     private static async Task<AuthResponse> LoginAsync(HttpClient client, string email, string password)
