@@ -17,7 +17,7 @@ public static class ServiceCollectionExtensions
 {
     public const string LocalFrontendCorsPolicy = "LocalFrontend";
 
-    public static IServiceCollection AddPersistence(this IServiceCollection services)
+    public static IServiceCollection AddDatabase(this IServiceCollection services)
     {
         services.AddDbContext<AppDbContext>((sp, options) =>
         {

@@ -6,7 +6,7 @@ using UserManagement.Api.Extensions;
 var builder = WebApplication.CreateBuilder(args);
 
 builder.Services
-    .AddPersistence()
+    .AddDatabase()
     .AddJwtAuthentication(builder.Configuration)
     .AddApplicationServices(builder.Configuration)
     .AddApiOpenApi();
