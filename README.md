@@ -59,7 +59,7 @@ On startup in `Development` mode, the API automatically:
 dotnet test backend/UserManagement.sln
 ```
 
-Runs 34 automated unit and `WebApplicationFactory` integration tests covering password hashing, JWT claim hygiene, immediate JWT revocation on deactivation, RBAC (`401`/`403`), anti-enumeration (`202`), SQL-injection-safe password handling, strict enum validation, profile updates & password changes, pagination/filtering, soft delete, validation (`400` ProblemDetails), configurable API messages, opt-in SQL seed verification, and OpenAPI generation.
+Runs 35 automated unit and `WebApplicationFactory` integration tests covering password hashing, JWT claim hygiene, immediate JWT revocation on deactivation, RBAC (`401`/`403`), anti-enumeration (`202`), SQL-injection-safe password handling, strict enum validation, profile updates & password changes, pagination/filtering, soft delete, validation (`400` ProblemDetails), configurable API messages, opt-in SQL seed verification, and OpenAPI generation.
 
 ### 3. Run the Minimal Angular Frontend (Optional)
 
@@ -145,8 +145,8 @@ Base URL: `http://localhost:5080` · Error format: RFC 9457 `application/problem
 ## Architectural Decisions & Trade-offs
 
 1. **Feature-Organized 2-Project Solution (`backend/src/UserManagement.Api` + `backend/tests/UserManagement.Api.Tests`)**
-   - *Decision:* Keep clean internal boundaries (`Controllers/` -> `Services/` -> `Data/` + `Domain/` + `Contracts/`) inside a single API project rather than splitting into a 4-project Clean/Onion architecture with MediatR and AutoMapper.
-   - *Rationale:* For a focused 1-aggregate MVP, extra assemblies and mediator glue add indirection without clarity. Business rules and RBAC live in testable services (`AuthService`, `UserService`), while controllers remain thin HTTP adapters. Existing namespaces split cleanly into separate projects if the domain expands later.
+   - *Decision:* Keep clean internal boundaries (`Controllers/` -> `Services/` -> `Data/` + `Domain/` + `Contracts/` + `Extensions/`) inside a single API project rather than splitting into a 4-project Clean/Onion architecture with MediatR and AutoMapper.
+   - *Rationale:* For a focused 1-aggregate MVP, extra assemblies and mediator glue add indirection without clarity. Business rules and centralized RBAC guards live in testable services (`AuthService`, `UserService`), DI wiring lives in `ServiceCollectionExtensions` (keeping `Program.cs` concise at ~55 lines), and controllers remain thin 2-line HTTP adapters via `ServiceResultActionExtensions`. Existing namespaces split cleanly into separate projects if the domain expands later.
 
 2. **EF Core 10 + SQLite + Committed SQL Script**
    - *Decision:* Use SQLite (`Microsoft.EntityFrameworkCore.Sqlite`) with committed EF Core migrations (`backend/src/UserManagement.Api/Data/Migrations/`) and an exported DDL script ([`backend/migrations/001_InitialCreate.sql`](backend/migrations/001_InitialCreate.sql)).

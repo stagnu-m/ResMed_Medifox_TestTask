@@ -59,7 +59,7 @@ Beim Start im `Development`-Modus führt die API automatisch folgende Schritte a
 dotnet test backend/UserManagement.sln
 ```
 
-Führt 34 automatisierte Unit- und `WebApplicationFactory`-Integrationstests aus (Passwort-Hashing, JWT-Claim-Hygiene, sofortige JWT-Revokation bei Deaktivierung, RBAC `401`/`403`, Schutz gegen E-Mail-Enumeration `202`, SQL-Injection-Sicherheit bei Sonderzeichen im Passwort, strikte Enum-Validierung, Profil-Updates & Passwortwechsel, Paginierung/Filterung, Soft Delete, Validierung mit RFC-9457-`ProblemDetails`, konfigurierbare API-Meldungen, Verifizierung des optionalen SQL-Seeds und OpenAPI-Generierung).
+Führt 35 automatisierte Unit- und `WebApplicationFactory`-Integrationstests aus (Passwort-Hashing, JWT-Claim-Hygiene, sofortige JWT-Revokation bei Deaktivierung, RBAC `401`/`403`, Schutz gegen E-Mail-Enumeration `202`, SQL-Injection-Sicherheit bei Sonderzeichen im Passwort, strikte Enum-Validierung, Profil-Updates & Passwortwechsel, Paginierung/Filterung, Soft Delete, Validierung mit RFC-9457-`ProblemDetails`, konfigurierbare API-Meldungen, Verifizierung des optionalen SQL-Seeds und OpenAPI-Generierung).
 
 ### 3. Minimales Angular-Frontend starten (optional)
 
@@ -145,8 +145,8 @@ Basis-URL: `http://localhost:5080` · Fehlerformat: RFC 9457 `application/proble
 ## Architekturentscheidungen & Abwägungen
 
 1. **Feature-orientierte 2-Projekt-Lösung (`backend/src/UserManagement.Api` + `backend/tests/UserManagement.Api.Tests`)**
-   - *Entscheidung:* Klare interne Schichtentrennung (`Controllers/` -> `Services/` -> `Data/` + `Domain/` + `Contracts/`) innerhalb eines API-Projekts statt einer 4-Projekt-Onion-Architektur mit MediatR und AutoMapper.
-   - *Begründung:* Für ein fokussiertes MVP mit einem Aggregat (`User`) erzeugen zusätzliche Assemblies und Mediator-Boilerplate unnötige Indirektion ohne funktionalen Mehrwert. Geschäftslogik und RBAC liegen sauber in testbaren Services (`AuthService`, `UserService`), während Controller schlanke HTTP-Adapter bleiben. Bei weiterem Wachstum lassen sich die bestehenden Namespaces nahtlos in separate Projekte aufteilen.
+   - *Entscheidung:* Klare interne Schichtentrennung (`Controllers/` -> `Services/` -> `Data/` + `Domain/` + `Contracts/` + `Extensions/`) innerhalb eines API-Projekts statt einer 4-Projekt-Onion-Architektur mit MediatR und AutoMapper.
+   - *Begründung:* Für ein fokussiertes MVP mit einem Aggregat (`User`) erzeugen zusätzliche Assemblies und Mediator-Boilerplate unnötige Indirektion ohne funktionalen Mehrwert. Geschäftslogik und gebündelte RBAC-Guards liegen sauber in testbaren Services (`AuthService`, `UserService`), die DI-Registrierung in `ServiceCollectionExtensions` (sodass `Program.cs` kompakt bei ~55 Zeilen bleibt) und Controller bleiben über `ServiceResultActionExtensions` schlanke 2-Zeilen-HTTP-Adapter. Bei weiterem Wachstum lassen sich die bestehenden Namespaces nahtlos in separate Projekte aufteilen.
 
 2. **EF Core 10 + SQLite + versioniertes SQL-Migrationsskript**
    - *Entscheidung:* SQLite (`Microsoft.EntityFrameworkCore.Sqlite`) mit eingecheckten EF-Core-Migrationen (`backend/src/UserManagement.Api/Data/Migrations/`) sowie exportiertem DDL-Skript ([`backend/migrations/001_InitialCreate.sql`](../backend/migrations/001_InitialCreate.sql)).
