@@ -33,6 +33,7 @@ if (enableSwagger)
         options.RoutePrefix = "swagger";
         options.DocumentTitle = "User Management API — Swagger UI";
     });
+    app.MapGet("/", () => Results.Redirect("/swagger")).ExcludeFromDescription();
 }
 
 app.UseAuthentication();
