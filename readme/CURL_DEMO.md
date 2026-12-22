@@ -190,17 +190,25 @@ curl -i -X PUT "http://localhost:5080/api/users/$USER_ID/password" \
   -H "Content-Type: application/json" \
   -d '{"currentPassword":"User!Medifox2026#","newPassword":"User!Medifox2026#"}'
 
-# Self password change with valid currentPassword -> 204 No Content
+# Self password change with valid currentPassword -> 204 No Content (rotates SecurityStamp!)
 curl -i -X PUT "http://localhost:5080/api/users/$USER_ID/password" \
   -H "Authorization: Bearer $USER_TOKEN" \
   -H "Content-Type: application/json" \
   -d '{"currentPassword":"User!Medifox2026#","newPassword":"BrandNew!Password2026#"}'
+
+# Old $USER_TOKEN is IMMEDIATELY revoked after password change -> 401 Unauthorized (SecurityStamp check!)
+curl -i -H "Authorization: Bearer $USER_TOKEN" "http://localhost:5080/api/users/$USER_ID"
 
 # Admin resets another user's password WITHOUT knowing their currentPassword -> 204 No Content
 curl -i -X PUT "http://localhost:5080/api/users/$USER_ID/password" \
   -H "Authorization: Bearer $ADMIN_TOKEN" \
   -H "Content-Type: application/json" \
   -d '{"newPassword":"User!Medifox2026#"}'
+
+# Re-login as Regular User to get a fresh JWT with the rotated SecurityStamp for Section 8
+USER_TOKEN=$(curl -s -X POST http://localhost:5080/api/auth/login \
+  -H "Content-Type: application/json" \
+  -d '{"email":"user@medifox.local","password":"User!Medifox2026#"}' | jq -r '.accessToken')
 ```
 
 ---
