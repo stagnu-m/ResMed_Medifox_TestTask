@@ -8,7 +8,8 @@ services:
     environment:
       ASPNETCORE_ENVIRONMENT: Production
       ConnectionStrings__DefaultConnection: Data Source=/app/App_Data/usermanagement.db
-      Jwt__SigningKey: ${JWT_SIGNING_KEY:?Set JWT_SIGNING_KEY (>= 32 bytes), e.g. JWT_SIGNING_KEY="$(openssl rand -base64 48)" docker compose -f devops/docker-compose.yml up --build}
+      # Inject via inline env or devops/.env (API ValidateOnStart refuses to boot if empty/< 32 bytes).
+      Jwt__SigningKey: ${JWT_SIGNING_KEY:-}
       EnableSwagger: "true"
       SeedDemoUsers: "true"
     volumes:
